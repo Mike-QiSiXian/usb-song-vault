@@ -827,6 +827,29 @@ audio.volume = Number(el.volume.value);
 updatePlayIcon();
 loadLibrary();
 
+// 与后台服务的心跳：窗口关闭时通知服务自动退出，刷新/重开会自动取消退出
+(function bindClientLifecycle() {
+  const cid =
+    window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(16).slice(2);
+
+  function notify(path, useBeacon) {
+    const payload = JSON.stringify({ cid });
+    if (useBeacon && navigator.sendBeacon) {
+      try {
+        navigator.sendBeacon(path, new Blob([payload], { type: 'application/json' }));
+        return;
+      } catch (err) {
+        /* 回退到 fetch */
+      }
+    }
+    fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }).catch(() => {});
+  }
+
+  notify('/api/client/open', false);
+  setInterval(() => notify('/api/client/ping', false), 5000);
+  window.addEventListener('pagehide', () => notify('/api/client/close', true));
+})();
+
 (function initHint() {
   api('/api/health')
     .then((data) => {

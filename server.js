@@ -16,6 +16,10 @@ const { sha1, ensureDir, readJson, writeJsonAtomic, parseRange } = require('./li
 
 const PORT = Number(process.env.PORT || 5178);
 const HOST = process.env.HOST || '127.0.0.1';
+// 由桌面客户端启动时传入 --client：窗口全部关闭后自动退出后台服务
+const CLIENT_MODE = process.argv.includes('--client');
+const CLIENT_EXIT_GRACE_MS = 15000;
+const CLIENT_STALE_MS = 60000;
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const CACHE_DIR = path.join(ROOT, 'data', 'cache');
@@ -37,6 +41,50 @@ const MIME = {
 
 // 从检索结果里拿到的条目，用于下载时补全元数据（重启后仍可用）
 const uidIndex = new Map();
+
+// 客户端窗口登记表：cid -> 最后活跃时间
+const clientSessions = new Map();
+let clientExitAt = 0;
+
+function registerClient(cid) {
+  if (!CLIENT_MODE || !cid) return;
+  clientSessions.set(cid, Date.now());
+  if (clientExitAt) {
+    clientExitAt = 0;
+    console.log('客户端窗口已重新连接，继续运行');
+  }
+}
+
+function unregisterClient(cid) {
+  if (!CLIENT_MODE) return;
+  clientSessions.delete(cid);
+  if (clientSessions.size === 0 && !clientExitAt) {
+    clientExitAt = Date.now() + CLIENT_EXIT_GRACE_MS;
+    console.log(
+      '客户端窗口已关闭，' + Math.round(CLIENT_EXIT_GRACE_MS / 1000) + ' 秒后自动结束后台服务（重新打开窗口可取消）'
+    );
+  }
+}
+
+// 每 2 秒检查一次：窗口全关且无正在进行的同步任务时退出
+setInterval(() => {
+  if (!CLIENT_MODE) return;
+  const now = Date.now();
+  clientSessions.forEach((seen, cid) => {
+    if (now - seen > CLIENT_STALE_MS) clientSessions.delete(cid);
+  });
+  if (!clientExitAt || now < clientExitAt) return;
+  if (clientSessions.size > 0) {
+    clientExitAt = 0;
+    return;
+  }
+  if (sync.hasActiveJob()) {
+    clientExitAt = now + 2000;
+    return;
+  }
+  console.log('客户端已退出，后台服务结束');
+  process.exit(0);
+}, 2000).unref();
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -363,6 +411,24 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   try {
+    if (pathname === '/api/client/open' && req.method === 'POST') {
+      const body = await readBody(req);
+      registerClient(body.cid);
+      return sendJson(res, 200, { ok: true, clientMode: CLIENT_MODE });
+    }
+
+    if (pathname === '/api/client/ping' && req.method === 'POST') {
+      const body = await readBody(req);
+      registerClient(body.cid);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (pathname === '/api/client/close' && req.method === 'POST') {
+      const body = await readBody(req);
+      unregisterClient(body.cid);
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (pathname === '/api/health') {
       return sendJson(res, 200, { ok: true, library: library.stats() });
     }

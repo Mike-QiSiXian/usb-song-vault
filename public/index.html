@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>U盘歌库</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon">♪</span>
+        <div>
+          <h1>U盘歌库</h1>
+          <p class="brand-sub">搜到喜欢的歌就下下来，攒够一整库再拷进车载 U 盘</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div class="stat-pill">
+          <span id="statCount">0</span> 首 · <span id="statSize">0 MB</span>
+        </div>
+        <button class="ghost-btn" id="btnOpenFolder" title="打开本地歌曲目录，可整体拷入车载 U 盘">打开歌曲目录</button>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab active" data-view="search">在线检索</button>
+      <button class="tab" data-view="library">我的曲库 <span class="tab-badge" id="libBadge">0</span></button>
+    </nav>
+
+    <main class="main">
+      <!-- 检索视图 -->
+      <section class="view active" id="view-search">
+        <form class="searchbar" id="searchForm">
+          <input id="searchInput" type="text" placeholder="输入歌曲名 / 歌手，例如：稻香、晴天、Love Story" autocomplete="off" />
+          <select id="sourceSelect" title="音频来源">
+            <option value="all">全部来源</option>
+            <option value="netease">网易云（多为完整翻唱）</option>
+            <option value="itunes">iTunes（30 秒试听）</option>
+          </select>
+          <select id="sortSelect" title="结果排序">
+            <option value="default">默认排序</option>
+            <option value="heat">热度从高到低</option>
+            <option value="comments">评论从多到少</option>
+          </select>
+          <button type="submit" class="primary-btn" id="btnSearch">检索</button>
+        </form>
+        <div class="hint-line" id="searchHint">
+          检索到可下载的免费音频后点「下载」即可保存到本地歌曲目录（可整体拷进车载 U 盘）；<span class="dot-play"></span> 表示可在线试听。结果中的「热度」为平台热度分（0-100），「评论」为评论总数——平台未公开播放量与下载量。
+        </div>
+        <div class="list" id="searchList"></div>
+      </section>
+
+      <!-- 曲库视图 -->
+      <section class="view" id="view-library">
+        <div class="searchbar">
+          <input id="libSearchInput" type="text" placeholder="在本地曲库中搜索（歌名 / 歌手 / 专辑）" autocomplete="off" />
+          <button class="ghost-btn" id="btnLibRefresh">刷新</button>
+          <button class="ghost-btn" id="btnNormalize" title="文件名统一为「歌手 - 歌名」，并为 MP3 写入标题/歌手/专辑/封面标签">规范化名称与标签</button>
+          <button class="primary-btn" id="btnSync">同步到 U 盘</button>
+        </div>
+        <div class="hint-line">本地曲库保存在项目目录 <code id="libDirPath">library/</code>，删除文件后列表会自动失效。</div>
+        <div class="list" id="libList"></div>
+      </section>
+    </main>
+
+    <!-- 播放器 -->
+    <footer class="player" id="player">
+      <div class="player-now">
+        <div class="cover cover-sm" id="nowCover"><span>♪</span></div>
+        <div class="player-meta">
+          <div class="now-title" id="nowTitle">未在播放</div>
+          <div class="now-artist" id="nowArtist">从检索结果或本地曲库中选择一首</div>
+        </div>
+      </div>
+
+      <div class="player-center">
+        <div class="controls">
+          <button class="icon-btn" id="btnPrev" title="上一首">
+            <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+          </button>
+          <button class="icon-btn play-btn" id="btnPlay" title="播放 / 暂停">
+            <svg viewBox="0 0 24 24" id="iconPlay"><path d="M8 5v14l11-7z"/></svg>
+            <svg viewBox="0 0 24 24" id="iconPause" class="hidden"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+          </button>
+          <button class="icon-btn" id="btnNext" title="下一首">
+            <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5l11 7-11 7z"/></svg>
+          </button>
+        </div>
+        <div class="progress-row">
+          <span class="time" id="timeCur">0:00</span>
+          <div class="progress" id="progress">
+            <div class="progress-buffer" id="progressBuffer"></div>
+            <div class="progress-fill" id="progressFill"><span class="knob"></span></div>
+          </div>
+          <span class="time" id="timeDur">0:00</span>
+        </div>
+      </div>
+
+      <div class="player-right">
+        <button class="icon-btn small" id="btnVol" title="静音/取消静音">
+          <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
+        </button>
+        <input type="range" id="volume" min="0" max="1" step="0.01" value="0.8" />
+        <span class="badge-source" id="nowBadge"></span>
+      </div>
+      <audio id="audio" preload="metadata"></audio>
+    </footer>
+  </div>
+
+  <!-- 同步到 U 盘 -->
+  <div class="modal-mask hidden" id="syncMask">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>同步到 U 盘</h2>
+        <button class="icon-btn small" id="btnSyncClose" title="关闭">✕</button>
+      </div>
+      <div class="field">
+        <label for="driveSelect">目标磁盘</label>
+        <select id="driveSelect"></select>
+      </div>
+      <div class="field">
+        <label for="syncFolder">文件夹名（留空则放在磁盘根目录）</label>
+        <input id="syncFolder" type="text" value="歌库" />
+      </div>
+      <div class="modal-hint" id="syncHint">会把曲库中的歌曲原样复制到所选磁盘。</div>
+      <div class="sync-progress hidden" id="syncProgress">
+        <div class="progress"><div class="progress-fill" id="syncFill" style="width:0%"></div></div>
+        <div class="sync-text" id="syncText"></div>
+      </div>
+      <div class="modal-actions">
+        <button class="ghost-btn" id="btnSyncCancel">取消</button>
+        <button class="primary-btn" id="btnSyncStart">开始同步</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,504 @@
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { Readable } = require('stream');
+const { pipeline } = require('stream/promises');
+const { exec } = require('child_process');
+
+const netease = require('./lib/netease');
+const itunes = require('./lib/itunes');
+const library = require('./lib/library');
+const drives = require('./lib/drives');
+const sync = require('./lib/sync');
+const { sha1, ensureDir, readJson, writeJsonAtomic, parseRange } = require('./lib/util');
+
+const PORT = Number(process.env.PORT || 5178);
+const HOST = process.env.HOST || '127.0.0.1';
+const ROOT = __dirname;
+const PUBLIC_DIR = path.join(ROOT, 'public');
+const CACHE_DIR = path.join(ROOT, 'data', 'cache');
+const SEARCH_TTL_MS = 30 * 60 * 1000;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+};
+
+// 从检索结果里拿到的条目，用于下载时补全元数据（重启后仍可用）
+const uidIndex = new Map();
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function sendText(res, status, text) {
+  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end(text);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 1e6) req.destroy();
+    });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (err) {
+        reject(new Error('请求体不是合法 JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+/* ------------------------------ 检索 ------------------------------ */
+
+function cacheFile(keyword, sources, limit) {
+  return path.join(CACHE_DIR, sha1(['v3', keyword, sources, limit].join('|')) + '.json');
+}
+
+function readSearchCache(keyword, sources, limit) {
+  const data = readJson(cacheFile(keyword, sources, limit), null);
+  if (!data || !data.payload) return null;
+  if (Date.now() - data.savedAt > SEARCH_TTL_MS) return null;
+  return data;
+}
+
+function writeSearchCache(keyword, sources, limit, payload) {
+  ensureDir(CACHE_DIR);
+  try {
+    writeJsonAtomic(cacheFile(keyword, sources, limit), { savedAt: Date.now(), payload });
+  } catch (err) {
+    /* 缓存失败不影响检索 */
+  }
+}
+
+async function searchNetease(keyword, limit) {
+  const items = await netease.search(keyword, limit);
+  if (items.some((it) => !it.cover)) await netease.fillCovers(items);
+  // 可下载性校验与评论数（热度参考）并行，尽量不增加整体等待
+  await Promise.all([
+    Promise.all(items.map((it) => netease.checkPlayable(it))),
+    netease.fillComments(items),
+  ]);
+  return items;
+}
+
+function markDownloaded(results) {
+  return results.map((r) => {
+    const saved = library.findByUid(r.uid);
+    return Object.assign({}, r, { downloaded: !!saved, libraryId: saved ? saved.id : null });
+  });
+}
+
+// 网易云搜索会在结果中夹带「相关歌曲」（搜晴天会混入江南、十年等），这里按关键词做相关性过滤
+function isRelevant(item, keyword) {
+  const compactKeyword = keyword.toLowerCase().replace(/[\s,，、/|]+/g, '');
+  if (!compactKeyword) return true;
+  const hay = ((item.title || '') + ' ' + (item.artist || '')).toLowerCase();
+  const compactHay = hay.replace(/[\s,，、/|]+/g, '');
+  if (compactHay.includes(compactKeyword)) return true;
+  const tokens = keyword
+    .toLowerCase()
+    .split(/[\s,，、/|]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  return tokens.some((t) => compactHay.includes(t));
+}
+
+function filterRelevant(items, keyword) {
+  const kept = items.filter((item) => isRelevant(item, keyword));
+  return kept.length ? kept : items;
+}
+
+function sortPlayableFirst(items) {
+  const playable = items.filter((i) => i.playable);
+  const rest = items.filter((i) => !i.playable);
+  return playable.concat(rest);
+}
+
+async function handleSearch(query) {
+  const keyword = (query.get('q') || '').trim();
+  if (!keyword) throw new Error('请输入要搜索的歌曲名或歌手名');
+  const sources = ['all', 'netease', 'itunes'].includes(query.get('sources')) ? query.get('sources') : 'all';
+  const limit = Math.min(Math.max(parseInt(query.get('limit') || '20', 10) || 20, 5), 30);
+  const refresh = query.get('refresh') === '1';
+  const started = Date.now();
+
+  if (!refresh) {
+    const cached = readSearchCache(keyword, sources, limit);
+    if (cached) {
+      cached.payload.results.forEach((r) => uidIndex.set(r.uid, r));
+      return {
+        query: keyword,
+        sources,
+        cached: true,
+        tookMs: Date.now() - started,
+        results: markDownloaded(cached.payload.results),
+      };
+    }
+  }
+
+  const tasks = [];
+  if (sources === 'all' || sources === 'netease') tasks.push(searchNetease(keyword, limit).catch(() => []));
+  if (sources === 'all' || sources === 'itunes') tasks.push(itunes.search(keyword, Math.min(limit, 15)).catch(() => []));
+
+  const groups = await Promise.all(tasks);
+  let neteaseItems = [];
+  let itunesItems = [];
+  if (sources === 'netease') {
+    neteaseItems = groups[0] || [];
+  } else if (sources === 'itunes') {
+    itunesItems = groups[0] || [];
+  } else {
+    neteaseItems = groups[0] || [];
+    itunesItems = groups[1] || [];
+  }
+
+  neteaseItems = filterRelevant(neteaseItems, keyword);
+  itunesItems = filterRelevant(itunesItems, keyword);
+
+  // 网易云没有任何可下载曲目时，补一轮「翻唱」检索（翻唱作品多为免费完整音频）
+  const playableCount = neteaseItems.filter((i) => i.playable).length;
+  if (neteaseItems.length && playableCount < 2) {
+    try {
+      const extra = await searchNetease(keyword + ' 翻唱', Math.min(limit, 12));
+      const seen = new Set(neteaseItems.map((i) => i.uid));
+      filterRelevant(extra, keyword).forEach((i) => {
+        if (i.playable && !seen.has(i.uid)) {
+          i.supplement = true;
+          neteaseItems.push(i);
+        }
+      });
+    } catch (err) {
+      /* 补充检索失败可忽略 */
+    }
+  }
+
+  const results = sortPlayableFirst(neteaseItems).concat(itunesItems);
+  results.forEach((r) => uidIndex.set(r.uid, r));
+  writeSearchCache(keyword, sources, limit, { results });
+
+  return { query: keyword, sources, cached: false, tookMs: Date.now() - started, results: markDownloaded(results) };
+}
+
+/* ------------------------------ 下载 ------------------------------ */
+
+async function resolveItemByUid(uid) {
+  if (uidIndex.has(uid)) return uidIndex.get(uid);
+  const [source, id] = String(uid).split(':');
+  if (source === 'netease') {
+    const found = await netease.detail(id);
+    if (found) {
+      uidIndex.set(uid, found);
+      return found;
+    }
+    throw new Error('找不到该曲目，请重新搜索');
+  }
+  if (source === 'itunes') {
+    const res = await fetch('https://itunes.apple.com/lookup?id=' + encodeURIComponent(id));
+    const data = await res.json();
+    const r = (data.results || [])[0];
+    if (!r || !r.previewUrl) throw new Error('找不到该曲目，请重新搜索');
+    const item = {
+      uid,
+      source: 'itunes',
+      sourceName: 'iTunes',
+      id: String(id),
+      title: r.trackName || '未知曲目',
+      artist: r.artistName || '未知歌手',
+      album: r.collectionName || '',
+      durationMs: r.trackTimeMillis || 30000,
+      cover: (r.artworkUrl100 || '').replace(/\/\d+x\d+bb\./, '/300x300bb.'),
+      preview: true,
+      playable: true,
+      streamUrl: r.previewUrl,
+    };
+    uidIndex.set(uid, item);
+    return item;
+  }
+  throw new Error('未知的曲目来源');
+}
+
+async function downloadTrack(uid) {
+  const item = await resolveItemByUid(uid);
+  const existing = library.findByUid(uid);
+  if (existing) return { track: existing, duplicate: true };
+
+  let audioUrl;
+  if (item.source === 'netease') {
+    audioUrl = await netease.resolveAudioUrl(item.id);
+  } else {
+    audioUrl = item.streamUrl || (await resolveItemByUid(uid)).streamUrl;
+  }
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 90000);
+  let res;
+  try {
+    res = await fetch(audioUrl, {
+      signal: ctrl.signal,
+      headers: {
+        Referer: 'https://music.163.com/',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+      },
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok) throw new Error('音频下载失败：HTTP ' + res.status);
+
+  return library.saveFromResponse(item, res);
+}
+
+/* ------------------------------ 文件/流 ------------------------------ */
+
+function serveFile(req, res, filePath, contentType, cacheControl) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch (err) {
+    return sendText(res, 404, 'Not Found');
+  }
+  const range = parseRange(req.headers.range, stat.size);
+  if (range && range.invalid) {
+    res.writeHead(416, { 'Content-Range': 'bytes */' + stat.size });
+    return res.end();
+  }
+  const baseHeaders = {
+    'Content-Type': contentType || 'application/octet-stream',
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': cacheControl || 'public, max-age=3600',
+  };
+  if (range) {
+    const len = range.end - range.start + 1;
+    res.writeHead(206, Object.assign(baseHeaders, {
+      'Content-Range': 'bytes ' + range.start + '-' + range.end + '/' + stat.size,
+      'Content-Length': len,
+    }));
+    fs.createReadStream(filePath, { start: range.start, end: range.end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, Object.assign(baseHeaders, { 'Content-Length': stat.size }));
+  fs.createReadStream(filePath).pipe(res);
+}
+
+function serveStatic(req, res, pathname) {
+  let rel = decodeURIComponent(pathname);
+  if (rel === '/' || rel === '') rel = '/index.html';
+  const filePath = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^([/\\])+/, ''));
+  if (!filePath.startsWith(PUBLIC_DIR)) return sendText(res, 403, 'Forbidden');
+  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) return sendText(res, 404, 'Not Found');
+  const ext = path.extname(filePath).toLowerCase();
+  // 页面/脚本/样式不缓存，避免改了前端还看到旧界面；图片等静态资源仍可缓存
+  const cacheControl = ['.html', '.js', '.css'].includes(ext) ? 'no-store' : 'public, max-age=3600';
+  serveFile(req, res, filePath, MIME[ext], cacheControl);
+}
+
+// 代理在线音频（试听用），支持 Range 以便拖动进度
+async function proxyAudio(req, res, target) {
+  let url;
+  try {
+    url = /^https?:\/\//i.test(target) ? target : 'https://music.163.com/song/media/outer/url?id=' + encodeURIComponent(target) + '.mp3';
+  } catch (err) {
+    return sendText(res, 400, 'Bad Request');
+  }
+  const headers = {
+    Referer: 'https://music.163.com/',
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+  };
+  if (req.headers.range) headers.Range = req.headers.range;
+  try {
+    const upstream = await fetch(url, { headers, redirect: 'follow' });
+    const ctype = upstream.headers.get('content-type') || '';
+    if (!ctype.includes('audio')) {
+      return sendJson(res, 404, { error: '该曲目无免费音频（可能需要会员或已下架）' });
+    }
+    // 统一成浏览器可直接解码的 MIME（iTunes 返回 audio/x-m4p）
+    const outType = /m4p|mp4|aac/i.test(ctype) ? 'audio/mp4' : 'audio/mpeg';
+    const outHeaders = {
+      'Content-Type': outType,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-store',
+    };
+    ['content-length', 'content-range'].forEach((k) => {
+      const v = upstream.headers.get(k);
+      if (v) outHeaders[k === 'content-length' ? 'Content-Length' : 'Content-Range'] = v;
+    });
+    res.writeHead(upstream.status === 206 ? 206 : 200, outHeaders);
+    await pipeline(Readable.fromWeb(upstream.body), res);
+  } catch (err) {
+    if (!res.headersSent) sendJson(res, 502, { error: '拉取音频失败：' + err.message });
+    else res.end();
+  }
+}
+
+/* ------------------------------ 路由 ------------------------------ */
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+  const pathname = url.pathname;
+
+  try {
+    if (pathname === '/api/health') {
+      return sendJson(res, 200, { ok: true, library: library.stats() });
+    }
+
+    if (pathname === '/api/search' && req.method === 'GET') {
+      return sendJson(res, 200, await handleSearch(url.searchParams));
+    }
+
+    if (pathname === '/api/download' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.uid) return sendJson(res, 400, { error: '缺少曲目标识 uid' });
+      const result = await downloadTrack(body.uid);
+      return sendJson(res, 200, {
+        track: result.track,
+        duplicate: result.duplicate,
+        library: library.stats(),
+      });
+    }
+
+    if (pathname === '/api/library' && req.method === 'GET') {
+      return sendJson(res, 200, {
+        tracks: library.list(url.searchParams.get('q') || ''),
+        stats: library.stats(),
+      });
+    }
+
+    if (pathname.startsWith('/api/library/') && req.method === 'DELETE') {
+      const id = pathname.split('/').pop();
+      const removed = library.remove(id);
+      if (!removed) return sendJson(res, 404, { error: '曲库中没有这首歌' });
+      return sendJson(res, 200, { ok: true, removed, stats: library.stats() });
+    }
+
+    if (pathname.startsWith('/api/stream/') && req.method === 'GET') {
+      const id = pathname.split('/').pop();
+      const track = library.findById(id);
+      if (!track) return sendText(res, 404, 'Not Found');
+      const filePath = path.join(library.LIB_DIR, track.file);
+      return serveFile(req, res, filePath, MIME[path.extname(filePath).toLowerCase()] || 'audio/mpeg');
+    }
+
+    if (pathname === '/api/preview' && req.method === 'GET') {
+      const target = url.searchParams.get('url');
+      const uid = url.searchParams.get('uid');
+      if (uid) {
+        const item = await resolveItemByUid(uid);
+        if (item.source === 'itunes') return proxyAudio(req, res, item.streamUrl);
+        return proxyAudio(req, res, item.id);
+      }
+      if (!target) return sendText(res, 400, 'Bad Request');
+      return proxyAudio(req, res, target);
+    }
+
+    if (pathname === '/api/drives' && req.method === 'GET') {
+      return sendJson(res, 200, { drives: await drives.listDrives() });
+    }
+
+    if (pathname === '/api/sync' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.drive) return sendJson(res, 400, { error: '请选择目标磁盘' });
+      const list = await drives.listDrives();
+      const target = list.find((d) => d.id === body.drive);
+      if (!target) return sendJson(res, 400, { error: '目标磁盘不存在，请重新选择' });
+      if (!target.ready) return sendJson(res, 400, { error: '该磁盘未插入介质（容量为 0），请插入 U 盘后重试' });
+
+      const tracks = library.list().map((t) => ({
+        title: t.title,
+        artist: t.artist,
+        fileName: path.basename(t.file),
+        srcPath: path.join(library.LIB_DIR, t.file),
+        size: t.size || 0,
+      }));
+      if (!tracks.length) return sendJson(res, 400, { error: '曲库为空，先下载几首歌再同步' });
+
+      const needBytes = tracks.reduce((sum, t) => sum + t.size, 0);
+      if (target.freeBytes && needBytes > target.freeBytes) {
+        return sendJson(res, 400, {
+          error: 'U 盘空间不足：需要 ' + Math.ceil(needBytes / 1048576) + ' MB，剩余 ' + Math.floor(target.freeBytes / 1048576) + ' MB',
+        });
+      }
+
+      const job = sync.startSync(tracks, target.id, body.folder);
+      return sendJson(res, 200, { job });
+    }
+
+    if (pathname.startsWith('/api/sync/') && req.method === 'GET') {
+      const job = sync.getJob(pathname.split('/').pop());
+      if (!job) return sendJson(res, 404, { error: '同步任务不存在或已过期' });
+      return sendJson(res, 200, { job });
+    }
+
+    if (pathname === '/api/normalize' && req.method === 'POST') {
+      const result = await library.normalizeAll();
+      return sendJson(res, 200, { result, stats: library.stats(), tracks: library.list() });
+    }
+
+    if (pathname === '/api/open-folder' && req.method === 'POST') {
+      ensureDir(library.LIB_DIR);
+      if (process.platform === 'win32') {
+        exec('explorer "' + library.LIB_DIR + '"');
+      } else if (process.platform === 'darwin') {
+        exec('open "' + library.LIB_DIR + '"');
+      } else {
+        exec('xdg-open "' + library.LIB_DIR + '"');
+      }
+      return sendJson(res, 200, { ok: true, dir: library.LIB_DIR });
+    }
+
+    // 本地封面静态资源
+    if (pathname.startsWith('/covers/')) {
+      const name = path.basename(decodeURIComponent(pathname));
+      const filePath = path.join(library.COVER_DIR, name);
+      return serveFile(req, res, filePath, MIME[path.extname(filePath).toLowerCase()] || 'image/jpeg');
+    }
+
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      return serveStatic(req, res, pathname);
+    }
+
+    return sendJson(res, 405, { error: 'Method Not Allowed' });
+  } catch (err) {
+    const message = err && err.message ? err.message : '服务器内部错误';
+    if (!res.headersSent) sendJson(res, 500, { error: message });
+    else res.end();
+  }
+});
+
+ensureDir(library.LIB_DIR);
+ensureDir(library.COVER_DIR);
+ensureDir(CACHE_DIR);
+
+server.listen(PORT, HOST, () => {
+  console.log('');
+  console.log('  U盘歌库 已启动');
+  console.log('  访问地址:  http://' + HOST + ':' + PORT);
+  console.log('  下载目录:  ' + library.LIB_DIR);
+  console.log('  停止服务:  Ctrl + C');
+  console.log('');
+});

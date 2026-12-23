@@ -1,6 +1,8 @@
 # U盘歌库
 
-一个本地运行的「搜歌 → 下载 → 攒库 → 拷进车载 U 盘」小工具。
+<img src="assets/app-icon.png" width="96" alt="应用图标" align="right" />
+
+检索免费的翻唱 / 器乐版本音频，下载到本地曲库，再一键同步进车载 U 盘离线收听。零第三方依赖，可打包成免装 Node 的绿色版 exe。
 
 输入歌名，从网上检索可免费获取的音频（不苛求原唱，接受翻唱/钢琴版等），下载到本地曲库，自动写好文件名与 ID3 标签，最后一键同步到车载 U 盘离线收听。
 
@@ -51,7 +53,9 @@
 | `使用说明.txt` | 给拷走的人看的简要说明 |
 | `library/`、`data/` | 运行时自动生成，歌曲与索引就在 exe 旁边，拷走时一起带 |
 
-构建链路：`build/build-sea.js` 把 `server.js` 与 `lib/*.js` 打成一个 bundle（前端三个文件作为 SEA assets 内嵌，因此 exe 不需要任何外部文件才能跑起来）→ `node --experimental-sea-config` 生成 blob → `postject` 注入到 node.exe 副本。首次构建需要 `npm install --no-save postject` 联网下载注入工具。
+构建链路：`build/build-sea.js` 把 `server.js` 与 `lib/*.js` 打成一个 bundle（前端文件作为 SEA assets 内嵌，因此 exe 不需要任何外部文件才能跑起来）→ `node --experimental-sea-config` 生成 blob → `rcedit` 写入图标与版本信息 → `postject` 注入到 node.exe 副本 → 改 PE 子系统为 GUI。首次构建需要 `npm install --no-save postject rcedit` 联网下载工具。
+
+应用图标的源文件由 `npm run build:icon` 生成（[build/make-icon.js](build/make-icon.js) 纯代码绘制：品牌渐变圆角方块 + 音符，输出 `public/favicon.ico` 多尺寸与 `assets/app-icon.png` 预览）。`public/favicon.ico` 同时用于页面窗口标题图标、任务栏图标和 exe 文件图标。
 
 绿色版里有几个与源码运行不同的处理：
 

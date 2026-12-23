@@ -388,10 +388,6 @@ function serveStatic(req, res, pathname) {
   const key = rel.replace(/^([/\\])+/, '');
 
   if (IS_SEA) {
-    if (key === 'favicon.ico') {
-      res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' });
-      return res.end();
-    }
     let buf;
     try {
       buf = Buffer.from(sea.getAsset(key));

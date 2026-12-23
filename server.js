@@ -496,6 +496,17 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (pathname === '/api/library/scan' && req.method === 'POST') {
+      const result = library.scanDirectory();
+      return sendJson(res, 200, {
+        ok: true,
+        added: result.added,
+        removed: result.removed,
+        tracks: library.list(''),
+        stats: library.stats(),
+      });
+    }
+
     if (pathname === '/api/library' && req.method === 'GET') {
       return sendJson(res, 200, {
         tracks: library.list(url.searchParams.get('q') || ''),
@@ -607,6 +618,14 @@ const server = http.createServer(async (req, res) => {
 ensureDir(library.LIB_DIR);
 ensureDir(library.COVER_DIR);
 ensureDir(CACHE_DIR);
+
+// 启动时把手动拷进 library 目录的音频补登记进曲库
+try {
+  const scanned = library.scanDirectory();
+  if (scanned.added) console.log('已从 library 目录导入本地歌曲 ' + scanned.added + ' 首');
+} catch (err) {
+  console.error('扫描 library 目录失败：' + err.message);
+}
 
 // 绿色版双击启动后自动打开应用窗口（无地址栏、默认最大化）
 function findBrowserExe() {

@@ -785,7 +785,26 @@ el.libList.addEventListener('click', async (event) => {
 });
 
 el.libSearchInput.addEventListener('input', renderLibrary);
-el.btnLibRefresh.addEventListener('click', loadLibrary);
+el.btnLibRefresh.addEventListener('click', async () => {
+  el.btnLibRefresh.disabled = true;
+  try {
+    const data = await api('/api/library/scan', { method: 'POST' });
+    const added = data.added || 0;
+    const removed = data.removed || 0;
+    state.library = data.tracks || [];
+    renderStats(data.stats);
+    renderLibrary();
+    renderSearch();
+    if (added) toast('已导入 ' + added + ' 首本地音频' + (removed ? '，清理 ' + removed + ' 条失效记录' : ''));
+    else if (removed) toast('已清理 ' + removed + ' 条失效记录');
+    else toast('曲库已是最新');
+  } catch (err) {
+    toast('刷新失败：' + err.message, true);
+    await loadLibrary();
+  } finally {
+    el.btnLibRefresh.disabled = false;
+  }
+});
 
 el.btnSync.addEventListener('click', openSyncModal);
 el.btnSyncClose.addEventListener('click', closeSyncModal);

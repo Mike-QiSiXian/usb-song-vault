@@ -148,10 +148,13 @@ function main() {
   fs.mkdirSync(assetDir, { recursive: true });
 
   fs.writeFileSync(path.join(publicDir, 'favicon.ico'), ico);
+  fs.writeFileSync(path.join(publicDir, 'icon-32.png'), encodePng(resize(base, SIZE, 32), 32));
+  fs.writeFileSync(path.join(publicDir, 'icon-512.png'), encodePng(base, SIZE));
   fs.writeFileSync(path.join(assetDir, 'app-icon.png'), encodePng(base, SIZE));
 
   console.log('已生成图标：');
   console.log('  public/favicon.ico（' + ico.length + ' 字节，含 ' + sizes.join('/') + '）');
+  console.log('  public/icon-32.png、public/icon-512.png（Chromium 窗口图标优先用 PNG）');
   console.log('  assets/app-icon.png（预览）');
 }
 

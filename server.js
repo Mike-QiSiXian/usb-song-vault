@@ -409,7 +409,7 @@ function serveStatic(req, res, pathname) {
   if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) return sendText(res, 404, 'Not Found');
   const ext = path.extname(filePath).toLowerCase();
   // 页面/脚本/样式不缓存，避免改了前端还看到旧界面；图片等静态资源仍可缓存
-  const cacheControl = ['.html', '.js', '.css'].includes(ext) ? 'no-store' : 'public, max-age=3600';
+  const cacheControl = ['.html', '.js', '.css', '.ico'].includes(ext) ? 'no-store' : 'public, max-age=3600';
   serveFile(req, res, filePath, MIME[ext], cacheControl);
 }
 

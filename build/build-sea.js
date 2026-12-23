@@ -23,7 +23,7 @@ const MODULES = [
   'server.js',
 ];
 
-const ASSETS = ['index.html', 'app.js', 'style.css', 'favicon.ico'];
+const ASSETS = ['index.html', 'app.js', 'style.css', 'favicon.ico', 'icon-32.png', 'icon-512.png'];
 
 function wrap(id, code) {
   return (

@@ -14,10 +14,19 @@ const drives = require('./lib/drives');
 const sync = require('./lib/sync');
 const { sha1, ensureDir, readJson, writeJsonAtomic, parseRange } = require('./lib/util');
 
+// 绿色版 exe（Node SEA）运行时前端资源内嵌在可执行文件里
+let sea = null;
+try {
+  sea = require('node:sea');
+} catch (err) {
+  sea = null;
+}
+const IS_SEA = !!(sea && typeof sea.isSea === 'function' && sea.isSea());
+
 const PORT = Number(process.env.PORT || 5178);
 const HOST = process.env.HOST || '127.0.0.1';
 // 由桌面客户端启动时传入 --client：窗口全部关闭后自动退出后台服务
-const CLIENT_MODE = process.argv.includes('--client');
+const CLIENT_MODE = process.argv.includes('--client') || IS_SEA;
 const CLIENT_EXIT_GRACE_MS = 15000;
 const CLIENT_STALE_MS = 60000;
 const ROOT = __dirname;
@@ -356,6 +365,25 @@ function serveFile(req, res, filePath, contentType, cacheControl) {
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
   if (rel === '/' || rel === '') rel = '/index.html';
+  const key = rel.replace(/^([/\\])+/, '');
+
+  if (IS_SEA) {
+    let buf;
+    try {
+      buf = Buffer.from(sea.getAsset(key));
+    } catch (err) {
+      console.error('[静态资源] 未找到内嵌资源：' + key + ' / ' + err.message);
+      return sendText(res, 404, 'Not Found');
+    }
+    const ext = path.extname(key).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Content-Length': buf.length,
+      'Cache-Control': 'no-store',
+    });
+    return res.end(req.method === 'HEAD' ? undefined : buf);
+  }
+
   const filePath = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^([/\\])+/, ''));
   if (!filePath.startsWith(PUBLIC_DIR)) return sendText(res, 403, 'Forbidden');
   if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) return sendText(res, 404, 'Not Found');
@@ -565,6 +593,18 @@ server.listen(PORT, HOST, () => {
   console.log('  U盘歌库 已启动');
   console.log('  访问地址:  http://' + HOST + ':' + PORT);
   console.log('  下载目录:  ' + library.LIB_DIR);
+  if (IS_SEA) {
+    console.log('  运行模式:  绿色版 exe（前端资源内嵌）');
+    ['index.html', 'app.js', 'style.css'].forEach((name) => {
+      let size = -1;
+      try {
+        size = Buffer.from(sea.getAsset(name)).length;
+      } catch (err) {
+        size = -1;
+      }
+      console.log('  内嵌资源:  ' + name + ' -> ' + (size < 0 ? '缺失' : size + ' 字节'));
+    });
+  }
   console.log('  停止服务:  Ctrl + C');
   console.log('');
 });

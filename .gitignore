@@ -2,6 +2,9 @@
 library/
 data/
 
+# 绿色版构建产物（exe 约 90MB，源码可一键重建：npm run build:exe）
+dist/
+
 # 依赖与临时文件
 node_modules/
 *.part

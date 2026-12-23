@@ -5,7 +5,9 @@
   "description": "U盘歌库：检索免费音频、下载到本地曲库，拷进车载U盘离线收听",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "build:bundle": "node build/build-sea.js",
+    "build:exe": "node build/build-sea.js && node --experimental-sea-config dist/sea-config.json && node build/copy-node.js && npx postject \"dist/U盘歌库.exe\" NODE_SEA_BLOB dist/sea-prep.blob --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2"
   },
   "engines": {
     "node": ">=18"

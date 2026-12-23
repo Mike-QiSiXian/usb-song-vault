@@ -39,6 +39,26 @@
 
 > 首次运行时 Windows 可能提示「Windows 已保护你的电脑」或安全软件询问，选择仍要运行/允许即可（脚本只做两件事：调用本机 `node` 启动服务、打开本地 127.0.0.1 页面）。
 
+### 绿色版 exe（免装 Node，可拷到别的电脑）
+
+执行 `npm run build:exe` 生成 `dist/`，里面是可直接拷走使用的整套文件：
+
+| 文件 | 说明 |
+| --- | --- |
+| `U盘歌库.exe` | 主程序，Node 运行时与前端资源全部内嵌，约 90 MB |
+| `启动 U盘歌库.vbs` | 启动器：隐藏启动 exe → 等端口就绪 → 应用模式最大化窗口 |
+| `停止 U盘歌库.vbs` | 静默关闭客户端窗口并结束 exe |
+| `使用说明.txt` | 给拷走的人看的简要说明 |
+| `library/`、`data/` | 运行时自动生成，歌曲与索引就在 exe 旁边，拷走时一起带 |
+
+构建链路：`build/build-sea.js` 把 `server.js` 与 `lib/*.js` 打成一个 bundle（前端三个文件作为 SEA assets 内嵌，因此 exe 不需要任何外部文件才能跑起来）→ `node --experimental-sea-config` 生成 blob → `postject` 注入到 node.exe 副本。首次构建需要 `npm install --no-save postject` 联网下载注入工具。
+
+绿色版里有几个与源码运行不同的处理：
+
+- 前端静态文件从 exe 内嵌资源读取（`node:sea` 的 `getAsset`），不依赖 `public/` 目录
+- `library/`、`data/` 固定在 exe 所在目录，整个文件夹拷到哪都能用
+- exe 总是以客户端模式运行：窗口全部关闭 15 秒后自动退出
+
 ### 命令行方式（调试用）
 
 ```bash
@@ -66,28 +86,24 @@ node server.js
 
 ```
 usb-song-vault/
-├── 启动 U盘歌库.vbs      # 桌面客户端启动器（双击运行，无命令行窗口）
-├── 停止 U盘歌库.vbs      # 关闭客户端窗口并结束后台服务
-├── server.js            # HTTP 服务、路由、检索聚合、下载与静态资源
-├── start.bat            # Windows 命令行启动（保留控制台便于看日志）
-├── package.json
+├── server.js                 HTTP 服务与接口
 ├── lib/
-│   ├── netease.js       # 网易云检索 / 可下载性校验 / 直链 / 评论数
-│   ├── itunes.js        # iTunes Search API（30 秒试听）
-│   ├── library.js       # 曲库索引、下载落盘、删除、批量规范化
-│   ├── tagging.js       # 文件名规范化 + MP3 ID3v2.3 标签写入
-│   ├── drives.js        # 磁盘枚举（可移动磁盘识别）
-│   ├── sync.js          # 同步到 U 盘的后台任务与进度
-│   └── util.js          # 文件/JSON/Range 等小工具
-├── public/              # 前端页面（原生 HTML/CSS/JS）
-│   ├── index.html
-│   ├── style.css
-│   └── app.js
-├── library/             # 下载的音频（运行时生成）
-│   └── covers/          # 封面缩略图
-└── data/
-    ├── library.json     # 曲库索引
-    └── cache/search/    # 检索结果缓存
+│   ├── netease.js            网易云检索（cloudsearch）与可下载性校验
+│   ├── itunes.js             iTunes 30 秒试听兜底
+│   ├── library.js            下载落盘、曲库索引、封面缓存
+│   ├── tagging.js            文件名规范化 + ID3v2.3 标签写入
+│   ├── drives.js             枚举磁盘（U 盘）
+│   ├── sync.js               曲库同步到 U 盘的后台任务
+│   └── util.js               JSON 原子写入、Range 解析等
+├── public/                   前端页面（绿色版里被内嵌进 exe）
+├── build/
+│   ├── build-sea.js          打包 bundle 并生成 SEA 配置、复制启动器
+│   └── copy-node.js          复制 node.exe 作为注入宿主
+├── portable/                 绿色版启动器与说明（构建时复制进 dist/）
+├── dist/                     绿色版产物（约 90MB，不进仓库）
+├── 启动 U盘歌库.vbs           桌面客户端启动器（源码运行方式）
+├── 停止 U盘歌库.vbs           停止器（源码运行方式）
+└── start.bat                 命令行启动（保留控制台日志）
 ```
 
 ## 接口一览

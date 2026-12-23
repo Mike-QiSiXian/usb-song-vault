@@ -51,6 +51,9 @@ const el = {
   statSize: $('#statSize'),
   libBadge: $('#libBadge'),
   btnOpenFolder: $('#btnOpenFolder'),
+  btnTheme: $('#btnTheme'),
+  iconSun: $('#iconSun'),
+  iconMoon: $('#iconMoon'),
   nowCover: $('#nowCover'),
   nowTitle: $('#nowTitle'),
   nowArtist: $('#nowArtist'),
@@ -512,6 +515,22 @@ function cyclePlayMode() {
   applyPlayMode(PLAY_MODE_ORDER[(current + 1) % PLAY_MODE_ORDER.length]);
 }
 
+/* ------------------------------ 明亮 / 暗色模式 ------------------------------ */
+
+function applyTheme(theme, silent) {
+  const next = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  el.iconSun.classList.toggle('hidden', next === 'light');
+  el.iconMoon.classList.toggle('hidden', next !== 'light');
+  el.btnTheme.title = next === 'light' ? '切换到暗色模式' : '切换到明亮模式';
+  try {
+    localStorage.setItem('theme', next);
+  } catch (err) {
+    /* 隐私模式下忽略 */
+  }
+  if (!silent) toast(next === 'light' ? '已切换到明亮模式' : '已切换到暗色模式');
+}
+
 function playRandom() {
   if (!state.queue.length) return;
   if (state.queue.length === 1) {
@@ -878,6 +897,9 @@ el.btnPlay.addEventListener('click', () => {
 el.btnPrev.addEventListener('click', () => goPrev());
 el.btnNext.addEventListener('click', () => goNext(false));
 el.btnMode.addEventListener('click', cyclePlayMode);
+el.btnTheme.addEventListener('click', () => {
+  applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+});
 
 el.btnQueue.addEventListener('click', () => toggleQueuePanel());
 el.btnQueueClose.addEventListener('click', () => toggleQueuePanel(false));
@@ -1036,6 +1058,7 @@ try {
   savedPlayMode = 'list';
 }
 applyPlayMode(savedPlayMode, true);
+applyTheme(document.documentElement.dataset.theme || 'dark', true);
 updatePlayIcon();
 renderQueue();
 loadLibrary();

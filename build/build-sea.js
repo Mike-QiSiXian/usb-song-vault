@@ -108,7 +108,8 @@ function copyLaunchers() {
   fs.readdirSync(src).forEach((name) => {
     const from = path.join(src, name);
     const to = path.join(DIST, name);
-    if (name.toLowerCase().endsWith('.vbs')) {
+    const lower = name.toLowerCase();
+    if (lower.endsWith('.vbs') || lower.endsWith('.txt')) {
       const text = fs.readFileSync(from, 'utf8');
       fs.writeFileSync(to, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]));
     } else {

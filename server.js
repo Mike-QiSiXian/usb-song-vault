@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
-const { exec } = require('child_process');
+const { exec, spawn } = require('child_process');
 
 const netease = require('./lib/netease');
 const itunes = require('./lib/itunes');
@@ -33,6 +33,26 @@ const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const CACHE_DIR = path.join(ROOT, 'data', 'cache');
 const SEARCH_TTL_MS = 30 * 60 * 1000;
+
+// 绿色版以 GUI 方式运行（双击不弹控制台），日志改写到 data/exe.log
+if (IS_SEA) {
+  try {
+    ensureDir(path.join(ROOT, 'data'));
+    const stream = fs.createWriteStream(path.join(ROOT, 'data', 'exe.log'), { flags: 'a' });
+    const toFile = (...args) => {
+      try {
+        stream.write(args.map((item) => String(item)).join(' ') + '\n');
+      } catch (err) {
+        /* 日志写失败不影响服务 */
+      }
+    };
+    console.log = toFile;
+    console.error = toFile;
+    console.warn = toFile;
+  } catch (err) {
+    /* 打不开日志文件时保持控制台输出 */
+  }
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -368,6 +388,10 @@ function serveStatic(req, res, pathname) {
   const key = rel.replace(/^([/\\])+/, '');
 
   if (IS_SEA) {
+    if (key === 'favicon.ico') {
+      res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' });
+      return res.end();
+    }
     let buf;
     try {
       buf = Buffer.from(sea.getAsset(key));
@@ -588,6 +612,57 @@ ensureDir(library.LIB_DIR);
 ensureDir(library.COVER_DIR);
 ensureDir(CACHE_DIR);
 
+// 绿色版双击启动后自动打开应用窗口（无地址栏、默认最大化）
+function findBrowserExe() {
+  const bases = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean);
+  const relatives = ['Microsoft\\Edge\\Application\\msedge.exe', 'Google\\Chrome\\Application\\chrome.exe'];
+  for (const rel of relatives) {
+    for (const base of bases) {
+      const candidate = path.join(base, rel);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+function openClientWindow() {
+  const target = 'http://' + HOST + ':' + PORT;
+  const browser = findBrowserExe();
+  try {
+    if (!browser) {
+      spawn('cmd', ['/c', 'start', '', target], { detached: true, stdio: 'ignore' }).unref();
+      return;
+    }
+    const profileDir = path.join(ROOT, 'data', 'app-profile');
+    ensureDir(profileDir);
+    spawn(
+      browser,
+      [
+        '--app=' + target,
+        '--start-maximized',
+        '--user-data-dir=' + profileDir,
+        '--no-first-run',
+        '--no-default-browser-check',
+      ],
+      { detached: true, stdio: 'ignore' }
+    ).unref();
+    console.log('已打开客户端窗口: ' + target);
+  } catch (err) {
+    console.error('打开客户端窗口失败：' + err.message);
+  }
+}
+
+server.on('error', (err) => {
+  if (err && err.code === 'EADDRINUSE' && IS_SEA) {
+    // 已经有一份在运行：只把窗口叫出来，本次进程直接退出
+    openClientWindow();
+    setTimeout(() => process.exit(0), 2000);
+    return;
+  }
+  console.error('服务启动失败：' + (err && err.message ? err.message : err));
+  process.exit(1);
+});
+
 server.listen(PORT, HOST, () => {
   console.log('');
   console.log('  U盘歌库 已启动');
@@ -607,4 +682,7 @@ server.listen(PORT, HOST, () => {
   }
   console.log('  停止服务:  Ctrl + C');
   console.log('');
+
+  // 绿色版：双击 exe 就把应用窗口带出来
+  if (IS_SEA) openClientWindow();
 });

@@ -38,6 +38,13 @@ const el = {
   syncProgress: $('#syncProgress'),
   syncFill: $('#syncFill'),
   syncText: $('#syncText'),
+  btnQueue: $('#btnQueue'),
+  queueCount: $('#queueCount'),
+  queuePanel: $('#queuePanel'),
+  queueTotal: $('#queueTotal'),
+  queueList: $('#queueList'),
+  btnQueueClose: $('#btnQueueClose'),
+  btnQueueClear: $('#btnQueueClear'),
   libDirPath: $('#libDirPath'),
   statCount: $('#statCount'),
   statSize: $('#statSize'),
@@ -350,31 +357,60 @@ function setNowPlaying(item) {
     : '<span>♪</span>';
 }
 
+function coverPathOf(track) {
+  return track.cover ? '/covers/' + encodeURIComponent(track.cover.split('/').pop()) : '';
+}
+
+// 统一队列条目：kind = 'local'（已下载）| 'online'（在线试听）
+function queueItemFromResult(result) {
+  return {
+    kind: 'online',
+    uid: result.uid,
+    title: result.title,
+    artist: result.artist,
+    album: result.album || '',
+    durationMs: result.durationMs || 0,
+    sourceName: result.sourceName || '',
+    cover: result.cover || '',
+  };
+}
+
+function queueItemFromTrack(track) {
+  return {
+    kind: 'local',
+    libraryId: track.id,
+    uid: track.uid,
+    title: track.title,
+    artist: track.artist,
+    album: track.album || '',
+    durationMs: track.durationMs || 0,
+    sourceName: track.sourceName || '',
+    coverPath: coverPathOf(track),
+  };
+}
+
+function itemKey(item) {
+  return item.kind === 'local' ? 'local:' + item.libraryId : 'online:' + item.uid;
+}
+
 function queueFromSearch() {
-  return state.results.filter((r) => r.playable || r.preview);
+  return state.results.filter((r) => r.playable || r.preview).map(queueItemFromResult);
 }
 
 function queueFromLibrary() {
-  return libraryFiltered();
+  return libraryFiltered().map(queueItemFromTrack);
 }
 
-function buildQueueFor(item) {
-  if (item.kind === 'local') {
-    const list = queueFromLibrary();
-    return list.some((t) => t.id === item.libraryId) ? list : state.library;
-  }
-  return queueFromSearch();
-}
-
-async function playItem(item) {
-  const src = item.kind === 'local' ? '/api/stream/' + encodeURIComponent(item.libraryId) : '/api/preview?uid=' + encodeURIComponent(item.uid);
+async function playQueueAt(index) {
+  const item = state.queue[index];
+  if (!item) return;
+  state.index = index;
   state.current = item;
-  state.queue = buildQueueFor(item);
-  state.index = state.queue.findIndex((entry) =>
-    item.kind === 'local' ? entry.id === item.libraryId : entry.uid === item.uid
-  );
   setNowPlaying(item);
-  audio.src = src;
+  audio.src =
+    item.kind === 'local'
+      ? '/api/stream/' + encodeURIComponent(item.libraryId)
+      : '/api/preview?uid=' + encodeURIComponent(item.uid);
   audio.currentTime = 0;
   try {
     await audio.play();
@@ -386,84 +422,96 @@ async function playItem(item) {
   updatePlayIcon();
   renderSearch();
   renderLibrary();
+  renderQueue(true);
+}
+
+function startQueue(items, index) {
+  if (!items.length) return;
+  state.queue = items;
+  playQueueAt(Math.max(0, Math.min(index, items.length - 1)));
 }
 
 function playFromSearch(uid) {
-  const item = state.results.find((r) => r.uid === uid);
-  if (!item) return;
-  if (state.current && state.current.uid === uid && state.playing) {
-    audio.pause();
-    return;
-  }
-  if (state.current && state.current.uid === uid && !state.playing && audio.src) {
-    audio.play();
-    return;
-  }
-  playItem(Object.assign({ kind: 'online' }, item));
-}
-
-function playFromLibrary(id) {
-  const track = state.library.find((t) => t.id === id);
-  if (!track) return;
-  if (state.current && state.current.libraryId === id) {
+  if (state.current && itemKey(state.current) === 'online:' + uid) {
     if (state.playing) audio.pause();
     else audio.play();
     return;
   }
-  playItem({
-    kind: 'local',
-    libraryId: track.id,
-    uid: track.uid,
-    title: track.title,
-    artist: track.artist,
-    album: track.album,
-    sourceName: track.sourceName,
-    coverPath: track.cover ? '/covers/' + encodeURIComponent(track.cover.split('/').pop()) : '',
-  });
+  const playable = state.results.filter((r) => r.playable || r.preview);
+  const index = playable.findIndex((r) => r.uid === uid);
+  if (index < 0) return;
+  startQueue(playable.map(queueItemFromResult), index);
+}
+
+function playFromLibrary(id) {
+  if (state.current && itemKey(state.current) === 'local:' + id) {
+    if (state.playing) audio.pause();
+    else audio.play();
+    return;
+  }
+  const filtered = libraryFiltered();
+  let index = filtered.findIndex((t) => t.id === id);
+  if (index >= 0) {
+    startQueue(filtered.map(queueItemFromTrack), index);
+    return;
+  }
+  const allIndex = state.library.findIndex((t) => t.id === id);
+  if (allIndex < 0) return;
+  startQueue(state.library.map(queueItemFromTrack), allIndex);
 }
 
 function step(delta) {
   if (!state.queue.length) return;
-  let nextIndex = state.index + delta;
-  if (nextIndex < 0) nextIndex = state.queue.length - 1;
-  if (nextIndex >= state.queue.length) nextIndex = 0;
-  const entry = state.queue[nextIndex];
-  if (!entry) return;
-  const isLocal = !!entry.file;
-  state.index = nextIndex;
-  if (isLocal) playFromLibraryForce(entry);
-  else playFromSearchForce(entry);
+  let next = state.index + delta;
+  if (next < 0) next = state.queue.length - 1;
+  if (next >= state.queue.length) next = 0;
+  playQueueAt(next);
 }
 
-function playFromLibraryForce(track) {
-  state.current = {
-    kind: 'local',
-    libraryId: track.id,
-    uid: track.uid,
-    title: track.title,
-    artist: track.artist,
-    album: track.album,
-    sourceName: track.sourceName,
-    coverPath: track.cover ? '/covers/' + encodeURIComponent(track.cover.split('/').pop()) : '',
-  };
-  setNowPlaying(state.current);
-  audio.src = '/api/stream/' + encodeURIComponent(track.id);
-  audio.play().catch(() => {});
-  state.playing = true;
-  updatePlayIcon();
-  renderLibrary();
-  renderSearch();
+/* ------------------------------ 播放队列面板 ------------------------------ */
+
+function renderQueue(scrollToActive) {
+  const count = state.queue.length;
+  el.queueCount.textContent = count;
+  el.queueTotal.textContent = count + ' 首';
+
+  if (!count) {
+    el.queueList.innerHTML =
+      '<div class="empty"><strong>队列是空的</strong>在检索结果或曲库里点「播放 / 试听」，当前列表会自动成为播放队列。</div>';
+    return;
+  }
+
+  el.queueList.innerHTML = state.queue
+    .map((item, index) => {
+      const active = index === state.index;
+      return (
+        '<div class="q-row' + (active ? ' active' : '') + '" data-index="' + index + '">' +
+        '<span class="q-index">' + (active ? '♪' : index + 1) + '</span>' +
+        '<div class="row-main">' +
+        '<div class="row-title">' + esc(item.title) + '</div>' +
+        '<div class="row-sub">' + esc(item.artist) + (item.sourceName ? ' · ' + esc(item.sourceName) : '') + '</div>' +
+        '</div>' +
+        '<span class="row-dur">' + fmtDuration(item.durationMs) + '</span>' +
+        '<div class="q-actions">' +
+        '<button class="mini-btn" data-act="up"' + (index === 0 ? ' disabled' : '') + ' title="上移">↑</button>' +
+        '<button class="mini-btn" data-act="down"' + (index === count - 1 ? ' disabled' : '') + ' title="下移">↓</button>' +
+        '<button class="mini-btn danger" data-act="remove"' + (active ? ' disabled' : '') + ' title="移出队列">移除</button>' +
+        '</div>' +
+        '</div>'
+      );
+    })
+    .join('');
+
+  if (scrollToActive) {
+    const activeRow = el.queueList.querySelector('.q-row.active');
+    if (activeRow) activeRow.scrollIntoView({ block: 'nearest' });
+  }
 }
 
-function playFromSearchForce(item) {
-  state.current = Object.assign({ kind: 'online' }, item);
-  setNowPlaying(state.current);
-  audio.src = '/api/preview?uid=' + encodeURIComponent(item.uid);
-  audio.play().catch(() => {});
-  state.playing = true;
-  updatePlayIcon();
-  renderSearch();
-  renderLibrary();
+function toggleQueuePanel(show) {
+  const willShow = typeof show === 'boolean' ? show : el.queuePanel.classList.contains('hidden');
+  el.queuePanel.classList.toggle('hidden', !willShow);
+  if (willShow) renderQueue(true);
 }
 
 /* ------------------------------ 同步到 U 盘 / 规范化 ------------------------------ */
@@ -640,6 +688,9 @@ el.libList.addEventListener('click', async (event) => {
       }
       renderStats(data.stats);
       toast('已删除：' + track.title);
+      state.queue = state.queue.filter((item) => !(item.kind === 'local' && item.libraryId === id));
+      if (state.index >= state.queue.length) state.index = state.queue.length - 1;
+      renderQueue();
       await loadLibrary();
       renderSearch();
     } catch (err) {
@@ -722,6 +773,43 @@ el.btnPlay.addEventListener('click', () => {
 
 el.btnPrev.addEventListener('click', () => step(-1));
 el.btnNext.addEventListener('click', () => step(1));
+
+el.btnQueue.addEventListener('click', () => toggleQueuePanel());
+el.btnQueueClose.addEventListener('click', () => toggleQueuePanel(false));
+el.btnQueueClear.addEventListener('click', () => {
+  if (!state.queue.length) return;
+  state.queue = [];
+  state.index = -1;
+  renderQueue();
+  toast('播放队列已清空，当前歌曲不受影响');
+});
+
+el.queueList.addEventListener('click', (event) => {
+  const row = event.target.closest('.q-row');
+  if (!row) return;
+  const index = Number(row.dataset.index);
+  const btn = event.target.closest('button[data-act]');
+  if (!btn) {
+    playQueueAt(index);
+    return;
+  }
+  const act = btn.dataset.act;
+  if (act === 'remove') {
+    if (index === state.index) return;
+    state.queue.splice(index, 1);
+    if (index < state.index) state.index -= 1;
+    renderQueue();
+    return;
+  }
+  const target = act === 'up' ? index - 1 : index + 1;
+  if (target < 0 || target >= state.queue.length) return;
+  const moved = state.queue[target];
+  state.queue[target] = state.queue[index];
+  state.queue[index] = moved;
+  if (state.index === index) state.index = target;
+  else if (state.index === target) state.index = index;
+  renderQueue();
+});
 
 audio.addEventListener('play', () => {
   state.playing = true;
@@ -825,6 +913,7 @@ function updateRowsSavedState() {
 
 audio.volume = Number(el.volume.value);
 updatePlayIcon();
+renderQueue();
 loadLibrary();
 
 // 与后台服务的心跳：窗口关闭时通知服务自动退出，刷新/重开会自动取消退出

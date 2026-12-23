@@ -99,6 +99,10 @@
       </div>
 
       <div class="player-right">
+        <button class="icon-btn small queue-btn" id="btnQueue" title="播放队列">
+          <svg viewBox="0 0 24 24"><path d="M4 6h11v2H4zM4 11h11v2H4zM4 16h7v2H4zM19 5v10.1a2.5 2.5 0 1 1-2-2.45V7z"/></svg>
+          <span class="queue-badge" id="queueCount">0</span>
+        </button>
         <button class="icon-btn small" id="btnVol" title="静音/取消静音">
           <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
         </button>
@@ -108,6 +112,18 @@
       <audio id="audio" preload="metadata"></audio>
     </footer>
   </div>
+
+  <!-- 播放队列抽屉 -->
+  <aside class="queue-panel hidden" id="queuePanel">
+    <div class="queue-head">
+      <h2>播放队列 <span class="badge badge-ok" id="queueTotal">0 首</span></h2>
+      <div class="queue-head-actions">
+        <button class="mini-btn" id="btnQueueClear">清空</button>
+        <button class="icon-btn small" id="btnQueueClose" title="关闭">✕</button>
+      </div>
+    </div>
+    <div class="queue-list" id="queueList"></div>
+  </aside>
 
   <!-- 同步到 U 盘 -->
   <div class="modal-mask hidden" id="syncMask">

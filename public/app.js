@@ -10,6 +10,7 @@ const state = {
   current: null,
   playing: false,
   searching: false,
+  playMode: 'list',
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -57,6 +58,8 @@ const el = {
   btnPlay: $('#btnPlay'),
   btnPrev: $('#btnPrev'),
   btnNext: $('#btnNext'),
+  btnMode: $('#btnMode'),
+  iconMode: $('#iconMode'),
   iconPlay: $('#iconPlay'),
   iconPause: $('#iconPause'),
   progress: $('#progress'),
@@ -460,12 +463,94 @@ function playFromLibrary(id) {
   startQueue(state.library.map(queueItemFromTrack), allIndex);
 }
 
-function step(delta) {
+/* ------------------------------ 播放模式 ------------------------------ */
+
+const PLAY_MODE_ORDER = ['list', 'single', 'shuffle', 'sequential'];
+
+const PLAY_MODE_META = {
+  list: {
+    label: '列表循环',
+    svg:
+      '<path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/>' +
+      '<path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  },
+  single: {
+    label: '单曲循环',
+    svg:
+      '<path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/>' +
+      '<path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>' +
+      '<text x="9.2" y="15.6" font-size="7" font-family="sans-serif" stroke="none" fill="currentColor">1</text>',
+  },
+  shuffle: {
+    label: '随机播放',
+    svg:
+      '<path d="M16 3h5v5"/><path d="M4 20L21 3"/>' +
+      '<path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>',
+  },
+  sequential: {
+    label: '顺序播放',
+    svg: '<path d="M4 12h13"/><path d="M12 6l6 6-6 6"/><path d="M20 5v14"/>',
+  },
+};
+
+function applyPlayMode(mode, silent) {
+  state.playMode = PLAY_MODE_META[mode] ? mode : 'list';
+  const meta = PLAY_MODE_META[state.playMode];
+  el.iconMode.innerHTML = meta.svg;
+  el.btnMode.dataset.mode = state.playMode;
+  el.btnMode.title = '播放模式：' + meta.label + '（点击切换）';
+  try {
+    localStorage.setItem('playMode', state.playMode);
+  } catch (err) {
+    /* 隐私模式下忽略 */
+  }
+  if (!silent) toast('播放模式：' + meta.label);
+}
+
+function cyclePlayMode() {
+  const current = PLAY_MODE_ORDER.indexOf(state.playMode);
+  applyPlayMode(PLAY_MODE_ORDER[(current + 1) % PLAY_MODE_ORDER.length]);
+}
+
+function playRandom() {
   if (!state.queue.length) return;
-  let next = state.index + delta;
-  if (next < 0) next = state.queue.length - 1;
-  if (next >= state.queue.length) next = 0;
+  if (state.queue.length === 1) {
+    playQueueAt(0);
+    return;
+  }
+  let next = state.index;
+  while (next === state.index) next = Math.floor(Math.random() * state.queue.length);
   playQueueAt(next);
+}
+
+// 下一首：随机模式下随机挑一首；顺序模式到末尾即停；其余模式回绕
+function goNext(auto) {
+  if (!state.queue.length) return;
+  if (state.playMode === 'shuffle') {
+    playRandom();
+    return;
+  }
+  const next = state.index + 1;
+  if (next < state.queue.length) {
+    playQueueAt(next);
+    return;
+  }
+  if (state.playMode === 'sequential') {
+    state.playing = false;
+    updatePlayIcon();
+    if (auto) toast('已播放到队列末尾（顺序播放）');
+    return;
+  }
+  playQueueAt(0);
+}
+
+function goPrev() {
+  if (!state.queue.length) return;
+  if (state.playMode === 'shuffle') {
+    playRandom();
+    return;
+  }
+  playQueueAt(state.index <= 0 ? state.queue.length - 1 : state.index - 1);
 }
 
 /* ------------------------------ 播放队列面板 ------------------------------ */
@@ -771,8 +856,9 @@ el.btnPlay.addEventListener('click', () => {
   }
 });
 
-el.btnPrev.addEventListener('click', () => step(-1));
-el.btnNext.addEventListener('click', () => step(1));
+el.btnPrev.addEventListener('click', () => goPrev());
+el.btnNext.addEventListener('click', () => goNext(false));
+el.btnMode.addEventListener('click', cyclePlayMode);
 
 el.btnQueue.addEventListener('click', () => toggleQueuePanel());
 el.btnQueueClose.addEventListener('click', () => toggleQueuePanel(false));
@@ -823,7 +909,19 @@ audio.addEventListener('pause', () => {
   renderSearch();
   renderLibrary();
 });
-audio.addEventListener('ended', () => step(1));
+audio.addEventListener('ended', () => {
+  if (state.playMode === 'single') {
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
+    return;
+  }
+  if (state.playMode === 'sequential' && state.index + 1 >= state.queue.length) {
+    state.playing = false;
+    updatePlayIcon();
+    return;
+  }
+  goNext(true);
+});
 audio.addEventListener('error', () => {
   if (!audio.src) return;
   toast('音频加载失败，可能是该曲目已失效', true);
@@ -891,8 +989,8 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     el.btnPlay.click();
   }
-  if (event.code === 'ArrowRight' && event.altKey) step(1);
-  if (event.code === 'ArrowLeft' && event.altKey) step(-1);
+  if (event.code === 'ArrowRight' && event.altKey) goNext(false);
+  if (event.code === 'ArrowLeft' && event.altKey) goPrev();
 });
 
 // 检索结果里的「已下载」状态需要跟随曲库刷新
@@ -912,6 +1010,13 @@ function updateRowsSavedState() {
 }
 
 audio.volume = Number(el.volume.value);
+let savedPlayMode = 'list';
+try {
+  savedPlayMode = localStorage.getItem('playMode') || 'list';
+} catch (err) {
+  savedPlayMode = 'list';
+}
+applyPlayMode(savedPlayMode, true);
 updatePlayIcon();
 renderQueue();
 loadLibrary();

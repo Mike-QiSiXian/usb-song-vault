@@ -717,6 +717,7 @@ ensureDir(CACHE_DIR);
 try {
   const scanned = library.scanDirectory();
   if (scanned.added) console.log('已从 library 目录导入本地歌曲 ' + scanned.added + ' 首');
+  if (scanned.repaired) console.log('已补全 ' + scanned.repaired + ' 首本地歌曲的时长信息');
 } catch (err) {
   console.error('扫描 library 目录失败：' + err.message);
 }

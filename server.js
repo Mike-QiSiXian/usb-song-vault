@@ -202,7 +202,8 @@ async function searchAudius(keyword, limit, offset) {
 
 function markDownloaded(results) {
   return results.map((r) => {
-    const saved = library.findByUid(r.uid);
+    // 先按平台 uid 精确匹配；手动拷入/扫描进来的条目 uid 是 local:xxx，再按「歌名 + 歌手」兜底
+    const saved = library.findByUid(r.uid) || library.findBySong(r.title, r.artist);
     return Object.assign({}, r, { downloaded: !!saved, libraryId: saved ? saved.id : null });
   });
 }
@@ -412,8 +413,13 @@ function audioReferer(source) {
 
 async function downloadTrack(uid) {
   const item = await resolveItemByUid(uid);
-  const existing = library.findByUid(uid);
-  if (existing) return { track: existing, duplicate: true };
+  // 曲库里可能已经有同一首歌：uid 对不上时（手动拷入的副本）按歌名+歌手再找一次，避免重复下载
+  const existing = library.findByUid(uid) || library.findBySong(item.title, item.artist);
+  if (existing && !(existing.preview && !item.preview)) {
+    // 顺手把在线 uid/来源/时长补到已有记录上，下次检索就能直接识别为「已下载」
+    const adopted = library.adoptOnlineInfo(existing.id, item) || existing;
+    return { track: adopted, duplicate: true };
+  }
 
   let audioUrl;
   if (item.source === 'netease') {

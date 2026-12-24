@@ -629,11 +629,21 @@ function driveLabel(drive) {
 }
 
 let syncBusy = false;
+let syncOutcome = null; // null：未同步 | done：已完成 | error：失败待重试
 
 function resetSyncButton() {
   syncBusy = false;
+  syncOutcome = null;
   el.btnSyncStart.disabled = false;
   el.btnSyncStart.textContent = '开始同步';
+}
+
+// 同步结束后按钮改为「完成 / 重试」，避免看起来像没执行过
+function finishSyncButton(outcome) {
+  syncBusy = false;
+  syncOutcome = outcome;
+  el.btnSyncStart.disabled = false;
+  el.btnSyncStart.textContent = outcome === 'done' ? '完成' : '重试';
 }
 
 async function openSyncModal() {
@@ -690,23 +700,25 @@ function watchSyncJob(jobId) {
         if (job.done) {
           clearInterval(timer);
           el.syncFill.style.width = '100%';
-          resetSyncButton();
           if (job.error) {
             el.syncText.classList.add('sync-error');
             el.syncText.textContent = job.error;
+            finishSyncButton('error');
             toast(job.error, true);
           } else {
             const message =
               '同步完成：' + job.copied + ' 首' + (job.failed ? '，失败 ' + job.failed + ' 首' : '') +
               ' → ' + job.targetDir;
             el.syncText.textContent = message + (job.errors.length ? '（' + job.errors[0] + '）' : '');
-            toast('同步完成，共 ' + job.copied + ' 首');
+            el.syncHint.textContent = '已同步到 ' + job.targetDir + '，可直接拔下 U 盘使用。';
+            finishSyncButton(job.failed ? 'error' : 'done');
+            toast('同步完成，共 ' + job.copied + ' 首', job.failed > 0);
           }
           resolve(job);
         }
       } catch (err) {
         clearInterval(timer);
-        resetSyncButton();
+        finishSyncButton('error');
         el.syncText.classList.add('sync-error');
         el.syncText.textContent = '读取同步进度失败：' + err.message;
         resolve(null);
@@ -716,12 +728,19 @@ function watchSyncJob(jobId) {
 }
 
 async function startSync() {
+  // 已完成时按钮变成「完成」，此时点击直接关闭弹窗
+  if (syncOutcome === 'done') {
+    closeSyncModal();
+    resetSyncButton();
+    return;
+  }
   const drive = el.driveSelect.value;
   if (!drive) {
     toast('请选择目标磁盘', true);
     return;
   }
   syncBusy = true;
+  syncOutcome = null;
   el.btnSyncStart.disabled = true;
   el.btnSyncStart.innerHTML = '<span class="spinner"></span>同步中';
   el.syncProgress.classList.remove('hidden');
@@ -734,7 +753,7 @@ async function startSync() {
     });
     await watchSyncJob(data.job.id);
   } catch (err) {
-    resetSyncButton();
+    finishSyncButton('error');
     el.syncText.classList.add('sync-error');
     el.syncText.textContent = err.message;
     toast(err.message, true);

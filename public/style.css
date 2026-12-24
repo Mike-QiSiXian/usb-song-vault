@@ -316,6 +316,81 @@ body {
 /* 「加载更多」：列表底部居中按钮 */
 .more-wrap { display: flex; justify-content: center; padding: 16px 0 26px; }
 
+/* ---------------- 歌词面板（播放器上方浮动，随播放同步滚动） ---------------- */
+.lyrics-panel {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--player-h) + 14px);
+  transform: translateX(-50%);
+  width: min(720px, calc(100% - 48px));
+  max-height: 268px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--queue-bg);
+  box-shadow: var(--modal-shadow);
+  backdrop-filter: blur(14px);
+  overflow: hidden;
+  z-index: 30;
+}
+
+.lyrics-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.lyrics-title { display: flex; align-items: center; gap: 8px; letter-spacing: 0.4px; }
+
+.lyrics-body {
+  flex: 1;
+  /* flex 子项默认 min-height:auto，会被内容撑开导致不出现滚动条 */
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 18px 16px;
+  scroll-behavior: smooth;
+  /* 上下边缘渐隐，滚动时更柔和 */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+  scrollbar-width: thin;
+}
+
+.lyric-line {
+  padding: 7px 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-dim);
+  text-align: center;
+  cursor: pointer;
+  transition: color 0.18s ease, transform 0.18s ease, opacity 0.18s ease;
+  opacity: 0.72;
+}
+
+.lyric-line:hover { color: var(--text); opacity: 1; }
+
+.lyric-line.active {
+  color: var(--accent);
+  font-size: 16px;
+  font-weight: 600;
+  opacity: 1;
+  transform: scale(1.02);
+}
+
+.lyrics-empty {
+  padding: 26px 8px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.7;
+}
+
+/* 歌词按钮处于展开状态时高亮 */
+#btnLyrics.active { color: var(--accent); }
+
 .row {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr) 84px 138px auto;

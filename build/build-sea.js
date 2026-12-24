@@ -20,6 +20,7 @@ const MODULES = [
   'lib/audius.js',
   'lib/ccmixter.js',
   'lib/library.js',
+  'lib/lyrics.js',
   'lib/drives.js',
   'lib/sync.js',
   'server.js',

@@ -12,6 +12,7 @@ const itunes = require('./lib/itunes');
 const audius = require('./lib/audius');
 const ccmixter = require('./lib/ccmixter');
 const library = require('./lib/library');
+const lyrics = require('./lib/lyrics');
 const drives = require('./lib/drives');
 const sync = require('./lib/sync');
 const { sha1, ensureDir, readJson, writeJsonAtomic, parseRange } = require('./lib/util');
@@ -198,6 +199,39 @@ async function searchAudius(keyword, limit, offset) {
   const items = await audius.search(keyword, limit, offset);
   await Promise.all(items.map((it) => audius.checkPlayable(it)));
   return items;
+}
+
+/* ------------------------------ 歌词 ------------------------------ */
+
+const lyricCache = new Map();
+const LYRIC_TTL_MS = 30 * 60 * 1000;
+
+// 把前端传来的 uid / libraryId 统一解析成 { uid, title, artist, file }
+async function resolveLyricTrack(params) {
+  const libraryId = params.get('libraryId');
+  if (libraryId) {
+    const track = library.findById(libraryId);
+    if (track) return { uid: track.uid, title: track.title, artist: track.artist, file: track.file };
+  }
+  const uid = (params.get('uid') || '').trim();
+  if (!uid) throw new Error('缺少曲目标识');
+  const saved = library.findByUid(uid);
+  if (saved) return { uid: saved.uid, title: saved.title, artist: saved.artist, file: saved.file };
+  const item = await resolveItemByUid(uid);
+  return { uid: item.uid, title: item.title, artist: item.artist, file: '' };
+}
+
+async function handleLyrics(params) {
+  const track = await resolveLyricTrack(params);
+  const key = track.uid + '|' + (track.file || '');
+  const cached = lyricCache.get(key);
+  if (cached && Date.now() - cached.at < LYRIC_TTL_MS) return Object.assign({}, cached.value);
+
+  const result = await lyrics.getLyrics(library.LIB_DIR, track);
+  const payload = Object.assign({ title: track.title, artist: track.artist }, result);
+  lyricCache.set(key, { at: Date.now(), value: payload });
+  if (lyricCache.size > 500) lyricCache.clear();
+  return payload;
 }
 
 function markDownloaded(results) {
@@ -578,6 +612,10 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/health') {
       return sendJson(res, 200, { app: APP_ID, port: runtimePort, ok: true, library: library.stats() });
+    }
+
+    if (pathname === '/api/lyrics' && req.method === 'GET') {
+      return sendJson(res, 200, await handleLyrics(url.searchParams));
     }
 
     if (pathname === '/api/search' && req.method === 'GET') {

@@ -25,7 +25,11 @@ try {
 }
 const IS_SEA = !!(sea && typeof sea.isSea === 'function' && sea.isSea());
 
-const PORT = Number(process.env.PORT || 5178);
+const APP_ID = 'usb-song-vault';
+// 默认端口；被占用时自动顺延到后面的空闲端口，绝不结束别的进程
+const DEFAULT_PORT = Number(process.env.PORT || 5178);
+const PORT_SCAN_LIMIT = 20;
+let runtimePort = DEFAULT_PORT;
 const HOST = process.env.HOST || '127.0.0.1';
 // 由桌面客户端启动时传入 --client：窗口全部关闭后自动退出后台服务
 const CLIENT_MODE = process.argv.includes('--client') || IS_SEA;
@@ -567,7 +571,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, library: library.stats() });
+      return sendJson(res, 200, { app: APP_ID, port: runtimePort, ok: true, library: library.stats() });
     }
 
     if (pathname === '/api/search' && req.method === 'GET') {
@@ -730,8 +734,8 @@ function findBrowserExe() {
   return null;
 }
 
-function openClientWindow() {
-  const target = 'http://' + HOST + ':' + PORT;
+function openClientWindow(port) {
+  const target = 'http://' + HOST + ':' + (port || runtimePort);
   const browser = findBrowserExe();
   try {
     if (!browser) {
@@ -757,21 +761,122 @@ function openClientWindow() {
   }
 }
 
-server.on('error', (err) => {
-  if (err && err.code === 'EADDRINUSE' && IS_SEA) {
-    // 已经有一份在运行：只把窗口叫出来，本次进程直接退出
-    openClientWindow();
-    setTimeout(() => process.exit(0), 2000);
+// 端口上跑的是不是本应用的另一份实例：用 /api/health 的 app 标识判断，避免把别的服务误认成自己
+function probeOwnApp(port) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: HOST, port, path: '/api/health', timeout: 900 }, (res) => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => (raw += chunk));
+      res.on('end', () => {
+        try {
+          const data = JSON.parse(raw);
+          // 旧版本没有 app 字段，用 ok + library 兜底识别
+          resolve(!!(data && (data.app === APP_ID || (data.ok === true && data.library))));
+        } catch (err) {
+          resolve(false);
+        }
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.on('error', () => resolve(false));
+  });
+}
+
+function tryListen(server, port) {
+  return new Promise((resolve, reject) => {
+    const onError = (err) => {
+      server.removeListener('listening', onListening);
+      reject(err);
+    };
+    const onListening = () => {
+      server.removeListener('error', onError);
+      resolve();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, HOST);
+  });
+}
+
+// 记录实际使用的端口，供启动脚本与排查使用
+function recordInstance(port) {
+  try {
+    ensureDir(path.join(ROOT, 'data'));
+    fs.writeFileSync(path.join(ROOT, 'data', 'port.txt'), String(port), 'utf8');
+    writeJsonAtomic(path.join(ROOT, 'data', 'instance.json'), {
+      app: APP_ID,
+      port,
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    /* 记录失败不影响服务 */
+  }
+}
+
+function clearInstance() {
+  try {
+    const file = path.join(ROOT, 'data', 'instance.json');
+    const data = readJson(file, null);
+    if (data && data.pid === process.pid) {
+      fs.unlinkSync(file);
+      fs.unlinkSync(path.join(ROOT, 'data', 'port.txt'));
+    }
+  } catch (err) {
+    /* 清理失败可忽略 */
+  }
+}
+process.on('exit', clearInstance);
+
+// 默认端口被占用时自动顺延，找到空闲端口；占用者是本应用实例时复用它而不是重复启动
+async function listenWithFallback(server) {
+  for (let i = 0; i < PORT_SCAN_LIMIT; i += 1) {
+    const candidate = DEFAULT_PORT + i;
+    try {
+      await tryListen(server, candidate);
+      return { port: candidate };
+    } catch (err) {
+      if (err.code !== 'EADDRINUSE') throw err;
+      if (await probeOwnApp(candidate)) return { existing: candidate };
+      console.log('端口 ' + candidate + ' 已被其他程序占用，换下一个端口');
+    }
+  }
+  // 常见端口都被占用时，交给系统分配
+  await tryListen(server, 0);
+  return { port: server.address().port };
+}
+
+(async () => {
+  let chosen;
+  try {
+    chosen = await listenWithFallback(server);
+  } catch (err) {
+    console.error('服务启动失败：' + (err && err.message ? err.message : err));
+    process.exit(1);
+  }
+
+  if (chosen.existing) {
+    // 已有一份本应用实例在跑：不重复启动，也不动它，只按需把窗口叫出来
+    console.log('已有实例在运行（端口 ' + chosen.existing + '），本次启动退出');
+    if (CLIENT_MODE) openClientWindow(chosen.existing);
+    const delay = CLIENT_MODE ? 1500 : 0;
+    setTimeout(() => process.exit(0), delay);
     return;
   }
-  console.error('服务启动失败：' + (err && err.message ? err.message : err));
-  process.exit(1);
-});
 
-server.listen(PORT, HOST, () => {
+  runtimePort = chosen.port;
+  recordInstance(runtimePort);
+  server.on('error', (err) => {
+    console.error('服务异常：' + (err && err.message ? err.message : err));
+  });
+
   console.log('');
   console.log('  U盘歌库 已启动');
-  console.log('  访问地址:  http://' + HOST + ':' + PORT);
+  console.log('  访问地址:  http://' + HOST + ':' + runtimePort);
   console.log('  下载目录:  ' + library.LIB_DIR);
   if (IS_SEA) {
     console.log('  运行模式:  绿色版 exe（前端资源内嵌）');
@@ -788,6 +893,6 @@ server.listen(PORT, HOST, () => {
   console.log('  停止服务:  Ctrl + C');
   console.log('');
 
-  // 绿色版：双击 exe 就把应用窗口带出来
-  if (IS_SEA) openClientWindow();
-});
+  // 绿色版 exe 双击、或启动脚本带 --client：把应用窗口带出来
+  if (CLIENT_MODE) openClientWindow(runtimePort);
+})();

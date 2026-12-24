@@ -76,6 +76,36 @@
 :root[data-theme="light"] .badge-off { color: #868e96; background: rgba(134, 142, 150, 0.14); }
 :root[data-theme="light"] .badge-preview { background: rgba(76, 110, 245, 0.10); }
 
+/* ---------------- 主题切换过渡：避免深/浅底色硬切造成刺眼闪烁 ---------------- */
+/* 支持 View Transition 的内核：整页快照交叉淡入淡出 */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 280ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 回退方案：仅在切换瞬间对颜色类属性启用过渡 */
+html.theme-fade,
+html.theme-fade *,
+html.theme-fade *::before,
+html.theme-fade *::after {
+  transition: background-color 260ms ease, color 260ms ease, border-color 260ms ease,
+    fill 260ms ease, stroke 260ms ease, box-shadow 260ms ease, outline-color 260ms ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+  html.theme-fade,
+  html.theme-fade *,
+  html.theme-fade *::before,
+  html.theme-fade *::after {
+    transition: none !important;
+  }
+}
+
 * { box-sizing: border-box; }
 
 html, body {

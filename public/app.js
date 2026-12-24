@@ -588,12 +588,31 @@ function cyclePlayMode() {
 
 /* ------------------------------ 明亮 / 暗色模式 ------------------------------ */
 
+const THEME_FADE_MS = 260;
+
 function applyTheme(theme, silent) {
   const next = theme === 'light' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = next;
-  el.iconSun.classList.toggle('hidden', next === 'light');
-  el.iconMoon.classList.toggle('hidden', next !== 'light');
-  el.btnTheme.title = next === 'light' ? '切换到暗色模式' : '切换到明亮模式';
+  const paint = () => {
+    document.documentElement.dataset.theme = next;
+    el.iconSun.classList.toggle('hidden', next === 'light');
+    el.iconMoon.classList.toggle('hidden', next !== 'light');
+    el.btnTheme.title = next === 'light' ? '切换到暗色模式' : '切换到明亮模式';
+  };
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (!silent && !reduceMotion && typeof document.startViewTransition === 'function') {
+    // 整页一次性替换并交叉淡入淡出，避免深色底与浅色底之间硬切造成的刺眼闪烁
+    document.startViewTransition(paint);
+  } else if (!silent && !reduceMotion) {
+    // 老内核回退：临时打开根节点上的颜色过渡
+    const root = document.documentElement;
+    root.classList.add('theme-fade');
+    paint();
+    setTimeout(() => root.classList.remove('theme-fade'), THEME_FADE_MS + 60);
+  } else {
+    paint();
+  }
+
   try {
     localStorage.setItem('theme', next);
   } catch (err) {

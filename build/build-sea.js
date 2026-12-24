@@ -17,6 +17,8 @@ const MODULES = [
   'lib/tagging.js',
   'lib/netease.js',
   'lib/itunes.js',
+  'lib/audius.js',
+  'lib/ccmixter.js',
   'lib/library.js',
   'lib/drives.js',
   'lib/sync.js',

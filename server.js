@@ -9,6 +9,8 @@ const { exec, spawn } = require('child_process');
 
 const netease = require('./lib/netease');
 const itunes = require('./lib/itunes');
+const audius = require('./lib/audius');
+const ccmixter = require('./lib/ccmixter');
 const library = require('./lib/library');
 const drives = require('./lib/drives');
 const sync = require('./lib/sync');
@@ -33,6 +35,8 @@ const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const CACHE_DIR = path.join(ROOT, 'data', 'cache');
 const SEARCH_TTL_MS = 30 * 60 * 1000;
+// 音源展示名，用于检索失败时给前端提示
+const SOURCE_LABELS = { netease: '网易云', audius: 'Audius', ccmixter: 'ccMixter', itunes: 'iTunes' };
 
 // 绿色版以 GUI 方式运行（双击不弹控制台），日志改写到 data/exe.log
 if (IS_SEA) {
@@ -151,34 +155,44 @@ function readBody(req) {
 
 /* ------------------------------ 检索 ------------------------------ */
 
-function cacheFile(keyword, sources, limit) {
-  return path.join(CACHE_DIR, sha1(['v3', keyword, sources, limit].join('|')) + '.json');
+const SEARCH_ORDER = ['netease', 'audius', 'ccmixter', 'itunes'];
+const SEARCH_MAX_OFFSET = 200;
+
+function cacheFile(keyword, sources, limit, offset) {
+  return path.join(CACHE_DIR, sha1(['v5', keyword, sources, limit, offset].join('|')) + '.json');
 }
 
-function readSearchCache(keyword, sources, limit) {
-  const data = readJson(cacheFile(keyword, sources, limit), null);
+function readSearchCache(keyword, sources, limit, offset) {
+  const data = readJson(cacheFile(keyword, sources, limit, offset), null);
   if (!data || !data.payload) return null;
   if (Date.now() - data.savedAt > SEARCH_TTL_MS) return null;
   return data;
 }
 
-function writeSearchCache(keyword, sources, limit, payload) {
+function writeSearchCache(keyword, sources, limit, offset, payload) {
   ensureDir(CACHE_DIR);
   try {
-    writeJsonAtomic(cacheFile(keyword, sources, limit), { savedAt: Date.now(), payload });
+    writeJsonAtomic(cacheFile(keyword, sources, limit, offset), { savedAt: Date.now(), payload });
   } catch (err) {
     /* 缓存失败不影响检索 */
   }
 }
 
-async function searchNetease(keyword, limit) {
-  const items = await netease.search(keyword, limit);
+async function searchNetease(keyword, limit, offset) {
+  const items = await netease.search(keyword, limit, offset);
   if (items.some((it) => !it.cover)) await netease.fillCovers(items);
   // 可下载性校验与评论数（热度参考）并行，尽量不增加整体等待
   await Promise.all([
     Promise.all(items.map((it) => netease.checkPlayable(it))),
     netease.fillComments(items),
   ]);
+  return items;
+}
+
+// Audius 曲目可能被 gated/下架，逐条用 1 字节探测确认真的能取到音频
+async function searchAudius(keyword, limit, offset) {
+  const items = await audius.search(keyword, limit, offset);
+  await Promise.all(items.map((it) => audius.checkPlayable(it)));
   return items;
 }
 
@@ -189,11 +203,11 @@ function markDownloaded(results) {
   });
 }
 
-// 网易云搜索会在结果中夹带「相关歌曲」（搜晴天会混入江南、十年等），这里按关键词做相关性过滤
+// 平台结果里会夹带「相关歌曲」（搜晴天会混入江南、十年），按关键词匹配标题/歌手/标签
 function isRelevant(item, keyword) {
   const compactKeyword = keyword.toLowerCase().replace(/[\s,，、/|]+/g, '');
   if (!compactKeyword) return true;
-  const hay = ((item.title || '') + ' ' + (item.artist || '')).toLowerCase();
+  const hay = [item.title, item.artist, item.tags].filter(Boolean).join(' ').toLowerCase();
   const compactHay = hay.replace(/[\s,，、/|]+/g, '');
   if (compactHay.includes(compactKeyword)) return true;
   const tokens = keyword
@@ -204,68 +218,53 @@ function isRelevant(item, keyword) {
   return tokens.some((t) => compactHay.includes(t));
 }
 
-function filterRelevant(items, keyword) {
-  const kept = items.filter((item) => isRelevant(item, keyword));
-  return kept.length ? kept : items;
+// 只保留真的能拿到音频的条目：可下载，或（iTunes）可试听
+function isUsable(item) {
+  return !!(item.preview || item.playable);
 }
 
-function sortPlayableFirst(items) {
-  const playable = items.filter((i) => i.playable);
-  const rest = items.filter((i) => !i.playable);
-  return playable.concat(rest);
-}
+// 取一批结果：各音源并行，然后按关键词去噪、去掉拿不到音频的
+async function fetchBatch(keyword, sources, offset, limit) {
+  // 「全部来源」每源少取一点，单源时取满；ccMixter 体积超限会 502，页大小固定为 6
+  const perSource =
+    sources === 'all' ? Math.min(limit, 12) : sources === 'ccmixter' ? Math.min(limit, 6) : limit;
+  const runners = {
+    netease: () => searchNetease(keyword, perSource, offset),
+    audius: () => searchAudius(keyword, perSource, offset),
+    ccmixter: () => ccmixter.search(keyword, perSource, offset),
+    itunes: () => itunes.search(keyword, perSource, offset),
+  };
+  const wanted = sources === 'all' ? SEARCH_ORDER : [sources];
 
-async function handleSearch(query) {
-  const keyword = (query.get('q') || '').trim();
-  if (!keyword) throw new Error('请输入要搜索的歌曲名或歌手名');
-  const sources = ['all', 'netease', 'itunes'].includes(query.get('sources')) ? query.get('sources') : 'all';
-  const limit = Math.min(Math.max(parseInt(query.get('limit') || '20', 10) || 20, 5), 30);
-  const refresh = query.get('refresh') === '1';
-  const started = Date.now();
+  // 整站不可用（ccMixter 后端偶尔 502）时不影响其他音源，只把失败的来源报给前端
+  const failedSources = [];
+  const groups = await Promise.all(
+    wanted.map((name) =>
+      runners[name]().catch(() => {
+        failedSources.push(SOURCE_LABELS[name]);
+        return [];
+      })
+    )
+  );
 
-  if (!refresh) {
-    const cached = readSearchCache(keyword, sources, limit);
-    if (cached) {
-      cached.payload.results.forEach((r) => uidIndex.set(r.uid, r));
-      return {
-        query: keyword,
-        sources,
-        cached: true,
-        tookMs: Date.now() - started,
-        results: markDownloaded(cached.payload.results),
-      };
-    }
-  }
+  const scanned = groups.reduce((sum, list) => sum + (list ? list.length : 0), 0);
+  const results = [];
+  wanted.forEach((name, index) => {
+    (groups[index] || []).forEach((item) => {
+      if (isRelevant(item, keyword) && isUsable(item)) results.push(item);
+    });
+  });
 
-  const tasks = [];
-  if (sources === 'all' || sources === 'netease') tasks.push(searchNetease(keyword, limit).catch(() => []));
-  if (sources === 'all' || sources === 'itunes') tasks.push(itunes.search(keyword, Math.min(limit, 15)).catch(() => []));
-
-  const groups = await Promise.all(tasks);
-  let neteaseItems = [];
-  let itunesItems = [];
-  if (sources === 'netease') {
-    neteaseItems = groups[0] || [];
-  } else if (sources === 'itunes') {
-    itunesItems = groups[0] || [];
-  } else {
-    neteaseItems = groups[0] || [];
-    itunesItems = groups[1] || [];
-  }
-
-  neteaseItems = filterRelevant(neteaseItems, keyword);
-  itunesItems = filterRelevant(itunesItems, keyword);
-
-  // 网易云没有任何可下载曲目时，补一轮「翻唱」检索（翻唱作品多为免费完整音频）
-  const playableCount = neteaseItems.filter((i) => i.playable).length;
-  if (neteaseItems.length && playableCount < 2) {
+  // 网易云没有可下载曲目时补一轮「翻唱」检索（翻唱作品多为免费完整音频）
+  const neteaseCount = results.filter((item) => item.source === 'netease').length;
+  if (offset === 0 && (sources === 'all' || sources === 'netease') && neteaseCount < 2) {
     try {
-      const extra = await searchNetease(keyword + ' 翻唱', Math.min(limit, 12));
-      const seen = new Set(neteaseItems.map((i) => i.uid));
-      filterRelevant(extra, keyword).forEach((i) => {
-        if (i.playable && !seen.has(i.uid)) {
-          i.supplement = true;
-          neteaseItems.push(i);
+      const extra = await searchNetease(keyword + ' 翻唱', Math.min(limit, 12), 0);
+      const seen = new Set(results.map((item) => item.uid));
+      extra.forEach((item) => {
+        if (!seen.has(item.uid) && isRelevant(item, keyword) && isUsable(item)) {
+          item.supplement = true;
+          results.push(item);
         }
       });
     } catch (err) {
@@ -273,11 +272,77 @@ async function handleSearch(query) {
     }
   }
 
-  const results = sortPlayableFirst(neteaseItems).concat(itunesItems);
-  results.forEach((r) => uidIndex.set(r.uid, r));
-  writeSearchCache(keyword, sources, limit, { results });
+  return { results, failedSources, scanned, window: perSource };
+}
 
-  return { query: keyword, sources, cached: false, tookMs: Date.now() - started, results: markDownloaded(results) };
+async function handleSearch(query) {
+  const keyword = (query.get('q') || '').trim();
+  if (!keyword) throw new Error('请输入要搜索的歌曲名或歌手名');
+  const sources = ['all', 'netease', 'itunes', 'audius', 'ccmixter'].includes(query.get('sources'))
+    ? query.get('sources')
+    : 'all';
+  const limit = Math.min(Math.max(parseInt(query.get('limit') || '20', 10) || 20, 5), 30);
+  const offset = Math.min(Math.max(parseInt(query.get('offset') || '0', 10) || 0, 0), SEARCH_MAX_OFFSET);
+  const refresh = query.get('refresh') === '1';
+  const started = Date.now();
+
+  if (!refresh) {
+    const cached = readSearchCache(keyword, sources, limit, offset);
+    if (cached) {
+      cached.payload.results.forEach((r) => uidIndex.set(r.uid, r));
+      return {
+        query: keyword,
+        sources,
+        offset,
+        nextOffset: cached.payload.nextOffset || 0,
+        hasMore: !!cached.payload.hasMore,
+        cached: true,
+        failedSources: cached.payload.failedSources || [],
+        tookMs: Date.now() - started,
+        results: markDownloaded(cached.payload.results),
+      };
+    }
+  }
+
+  // 过滤后这一批可能没剩下东西，自动再往后取两批，避免「加载更多」看起来没反应
+  let cursor = offset;
+  let results = [];
+  let scannedTotal = 0;
+  let windowSize = 0;
+  const failedSources = [];
+  for (let round = 0; round < 3; round += 1) {
+    const batch = await fetchBatch(keyword, sources, cursor, limit);
+    windowSize = batch.window;
+    scannedTotal += batch.scanned;
+    batch.failedSources.forEach((name) => {
+      if (!failedSources.includes(name)) failedSources.push(name);
+    });
+    if (batch.results.length) {
+      results = batch.results;
+      break;
+    }
+    if (!batch.scanned) break;
+    cursor += batch.window;
+    if (cursor > SEARCH_MAX_OFFSET) break;
+  }
+
+  const nextOffset = cursor + windowSize;
+  const hasMore = scannedTotal > 0 && nextOffset <= SEARCH_MAX_OFFSET;
+
+  results.forEach((r) => uidIndex.set(r.uid, r));
+  writeSearchCache(keyword, sources, limit, offset, { results, failedSources, nextOffset, hasMore });
+
+  return {
+    query: keyword,
+    sources,
+    offset,
+    nextOffset,
+    hasMore,
+    cached: false,
+    failedSources,
+    tookMs: Date.now() - started,
+    results: markDownloaded(results),
+  };
 }
 
 /* ------------------------------ 下载 ------------------------------ */
@@ -315,7 +380,30 @@ async function resolveItemByUid(uid) {
     uidIndex.set(uid, item);
     return item;
   }
+  if (source === 'audius') {
+    const found = await audius.detail(id);
+    if (found) {
+      uidIndex.set(uid, found);
+      return found;
+    }
+    throw new Error('找不到该曲目，请重新搜索');
+  }
+  if (source === 'ccmixter') {
+    const found = await ccmixter.detail(id);
+    if (found) {
+      uidIndex.set(uid, found);
+      return found;
+    }
+    throw new Error('找不到该曲目，请重新搜索');
+  }
   throw new Error('未知的曲目来源');
+}
+
+// 部分音源有防盗链：取音频时必须带对应站点的 Referer
+function audioReferer(source) {
+  if (source === 'ccmixter') return 'https://ccmixter.org/';
+  if (source === 'audius') return 'https://audius.co/';
+  return 'https://music.163.com/';
 }
 
 async function downloadTrack(uid) {
@@ -329,6 +417,7 @@ async function downloadTrack(uid) {
   } else {
     audioUrl = item.streamUrl || (await resolveItemByUid(uid)).streamUrl;
   }
+  if (!audioUrl) throw new Error('该曲目没有可用的音频地址，请重新搜索');
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 90000);
@@ -337,7 +426,7 @@ async function downloadTrack(uid) {
     res = await fetch(audioUrl, {
       signal: ctrl.signal,
       headers: {
-        Referer: 'https://music.163.com/',
+        Referer: audioReferer(item.source),
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
       },
@@ -414,7 +503,7 @@ function serveStatic(req, res, pathname) {
 }
 
 // 代理在线音频（试听用），支持 Range 以便拖动进度
-async function proxyAudio(req, res, target) {
+async function proxyAudio(req, res, target, source) {
   let url;
   try {
     url = /^https?:\/\//i.test(target) ? target : 'https://music.163.com/song/media/outer/url?id=' + encodeURIComponent(target) + '.mp3';
@@ -422,7 +511,7 @@ async function proxyAudio(req, res, target) {
     return sendText(res, 400, 'Bad Request');
   }
   const headers = {
-    Referer: 'https://music.163.com/',
+    Referer: audioReferer(source),
     'User-Agent':
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
   };
@@ -534,8 +623,9 @@ const server = http.createServer(async (req, res) => {
       const uid = url.searchParams.get('uid');
       if (uid) {
         const item = await resolveItemByUid(uid);
-        if (item.source === 'itunes') return proxyAudio(req, res, item.streamUrl);
-        return proxyAudio(req, res, item.id);
+        // 网易云用 id 走 outer 直链，其余音源（iTunes/Audius/ccMixter）都自带 streamUrl
+        if (item.source === 'netease') return proxyAudio(req, res, item.id, item.source);
+        return proxyAudio(req, res, item.streamUrl, item.source);
       }
       if (!target) return sendText(res, 400, 'Bad Request');
       return proxyAudio(req, res, target);

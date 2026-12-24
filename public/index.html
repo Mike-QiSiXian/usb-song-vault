@@ -57,6 +57,8 @@
           <select id="sourceSelect" title="音频来源">
             <option value="all">全部来源</option>
             <option value="netease">网易云（多为完整翻唱）</option>
+            <option value="audius">Audius（独立音乐人完整曲目）</option>
+            <option value="ccmixter">ccMixter（CC 授权混音/翻唱）</option>
             <option value="itunes">iTunes（30 秒试听）</option>
           </select>
           <select id="sortSelect" title="结果排序">
@@ -67,9 +69,12 @@
           <button type="submit" class="primary-btn" id="btnSearch">检索</button>
         </form>
         <div class="hint-line" id="searchHint">
-          检索到可下载的免费音频后点「下载」即可保存到本地歌曲目录（可整体拷进车载 U 盘）；<span class="dot-play"></span> 表示可在线试听。结果中的「热度」为平台热度分（0-100），「评论」为评论总数——平台未公开播放量与下载量。
+          结果只显示能试听或能下载的条目，并按关键词过滤掉平台夹带的不相关曲目；不够可以点列表底部的「加载更多」继续取下一批。<span class="dot-play"></span> 表示可在线试听。结果中的「热度」为平台热度分（0-100）、「评论」为评论总数、「播放」为平台公开的播放次数——三个数值哪些有取决于音源公开程度。
         </div>
         <div class="list" id="searchList"></div>
+        <div class="more-wrap hidden" id="searchMoreWrap">
+          <button class="ghost-btn" id="btnLoadMore">加载更多</button>
+        </div>
       </section>
 
       <!-- 曲库视图 -->

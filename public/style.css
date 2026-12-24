@@ -283,6 +283,9 @@ body {
 /* ---------------- 列表 ---------------- */
 .list { display: flex; flex-direction: column; gap: 8px; }
 
+/* 「加载更多」：列表底部居中按钮 */
+.more-wrap { display: flex; justify-content: center; padding: 16px 0 26px; }
+
 .row {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr) 84px 138px auto;

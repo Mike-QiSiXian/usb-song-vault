@@ -11,6 +11,10 @@ const state = {
   playing: false,
   searching: false,
   playMode: 'list',
+  // 检索分页：下一批的起始偏移与是否还有更多
+  searchNextOffset: 0,
+  hasMore: false,
+  loadingMore: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -23,6 +27,8 @@ const el = {
   sortSelect: $('#sortSelect'),
   btnSearch: $('#btnSearch'),
   searchList: $('#searchList'),
+  searchMoreWrap: $('#searchMoreWrap'),
+  btnLoadMore: $('#btnLoadMore'),
   searchHint: $('#searchHint'),
   libList: $('#libList'),
   libSearchInput: $('#libSearchInput'),
@@ -130,6 +136,9 @@ function metricsHtml(item) {
   }
   if (typeof item.comments === 'number') {
     parts.push('<span title="评论总数">评论 ' + fmtCount(item.comments) + '</span>');
+  }
+  if (typeof item.plays === 'number') {
+    parts.push('<span title="平台公开的播放次数">播放 ' + fmtCount(item.plays) + '</span>');
   }
   if (!parts.length) parts.push('<span class="metrics-none">无热度数据</span>');
   return parts.join('');
@@ -239,7 +248,13 @@ function sortResults(list, mode) {
   const num = (v) => (typeof v === 'number' ? v : -1);
   const arr = list.slice();
   if (mode === 'heat') {
-    arr.sort((a, b) => num(b.popularity) - num(a.popularity) || num(b.comments) - num(a.comments));
+    // 平台热度分优先；没有分的（Audius/ccMixter）用公开播放量、评论数兜底
+    arr.sort(
+      (a, b) =>
+        num(b.popularity) - num(a.popularity) ||
+        num(b.plays) - num(a.plays) ||
+        num(b.comments) - num(a.comments)
+    );
   } else if (mode === 'comments') {
     arr.sort((a, b) => num(b.comments) - num(a.comments) || num(b.popularity) - num(a.popularity));
   }
@@ -250,13 +265,12 @@ function renderSearch() {
   if (!state.results.length) return;
   el.searchList.innerHTML = state.results
     .map((r) => {
-      let badge;
-      if (r.preview) badge = '<span class="badge badge-preview">30 秒试听</span>';
-      else if (r.playable) badge = '<span class="badge badge-ok">可下载</span>';
-      else badge = '<span class="badge badge-off">无免费音频</span>';
+      // 结果里只会留下能拿到音频的条目
+      const badge = r.preview
+        ? '<span class="badge badge-preview">30 秒试听</span>'
+        : '<span class="badge badge-ok">可下载</span>';
 
       const savedBadge = r.downloaded ? '<span class="badge badge-saved">已在曲库</span>' : '';
-      const canPreview = r.preview || r.playable;
       const playLabel = state.current && state.current.uid === r.uid && state.playing ? '暂停' : '试听';
 
       return (
@@ -272,10 +286,10 @@ function renderSearch() {
         '<div class="metrics">' + metricsHtml(r) + '</div>' +
         '</div>' +
         '<div class="row-actions">' +
-        '<button class="mini-btn" data-act="preview"' + (canPreview ? '' : ' disabled') + '>' + playLabel + '</button>' +
+        '<button class="mini-btn" data-act="preview">' + playLabel + '</button>' +
         (r.downloaded
           ? '<button class="mini-btn" data-act="saved" disabled>已下载</button>'
-          : '<button class="mini-btn accent" data-act="download"' + (canPreview ? '' : ' disabled') + '>下载</button>') +
+          : '<button class="mini-btn accent" data-act="download">下载</button>') +
         '</div>' +
         '</div>'
       );
@@ -283,46 +297,103 @@ function renderSearch() {
     .join('');
 }
 
-async function doSearch(event) {
-  if (event) event.preventDefault();
+function renderSearchHint(data) {
+  const failed = data.failedSources || [];
+  el.searchHint.innerHTML =
+    '关键词「' + esc(data.query) + '」 · 已加载 ' + state.results.length + ' 条可获取音频的结果 · 本次耗时 ' + data.tookMs + ' ms' +
+    (data.cached ? ' · 命中检索缓存' : '') +
+    (failed.length ? ' · <span class="badge badge-off">' + esc(failed.join('、')) + ' 本次无响应，可稍后重试</span>' : '') +
+    ' · 只显示能试听 / 下载的条目，不够可点底部「加载更多」';
+}
+
+function renderMoreButton() {
+  const show = state.hasMore && state.results.length > 0;
+  el.searchMoreWrap.classList.toggle('hidden', !show);
+}
+
+// 检索或加载下一批：append=true 时把新结果追加到现有列表后面
+async function runSearch(offset, append) {
   const keyword = el.searchInput.value.trim();
   if (!keyword) {
     toast('请输入歌曲名或歌手名', true);
     return;
   }
-  state.searching = true;
-  el.btnSearch.disabled = true;
-  el.btnSearch.textContent = '检索中';
-  el.searchList.innerHTML = '<div class="empty"><strong>正在检索免费音频…</strong>会在网易云与 iTunes 中查找，并对每首校验是否可下载。</div>';
+  if (append) {
+    state.loadingMore = true;
+    el.btnLoadMore.disabled = true;
+    el.btnLoadMore.textContent = '加载中';
+  } else {
+    state.searching = true;
+    el.btnSearch.disabled = true;
+    el.btnSearch.textContent = '检索中';
+    state.resultsRaw = [];
+    state.results = [];
+    state.hasMore = false;
+    el.searchMoreWrap.classList.add('hidden');
+    el.searchList.innerHTML =
+      '<div class="empty"><strong>正在检索免费音频…</strong>会在网易云、Audius、ccMixter、iTunes 中查找，逐首校验能否真的拿到音频，并过滤掉不相关的曲目。</div>';
+  }
 
   try {
     const params = new URLSearchParams({
       q: keyword,
       sources: el.sourceSelect.value,
       limit: '20',
+      offset: String(offset),
     });
     const data = await api('/api/search?' + params.toString());
-    state.resultsRaw = data.results || [];
+    const incoming = data.results || [];
+    state.searchNextOffset = data.nextOffset || 0;
+
+    if (append) {
+      const seen = new Set(state.resultsRaw.map((r) => r.uid));
+      const fresh = incoming.filter((r) => !seen.has(r.uid));
+      state.resultsRaw = state.resultsRaw.concat(fresh);
+      if (!fresh.length) {
+        state.hasMore = false;
+        toast('没有更多相关结果了，换个关键词试试');
+      } else {
+        state.hasMore = !!data.hasMore;
+      }
+    } else {
+      state.resultsRaw = incoming;
+      state.hasMore = !!data.hasMore;
+    }
+
     state.results = sortResults(state.resultsRaw, el.sortSelect.value);
-    renderSearch();
-    const playable = state.results.filter((r) => r.playable || r.preview).length;
-    el.searchHint.innerHTML =
-      '关键词「' + esc(data.query) + '」 · 共 ' + state.results.length + ' 条结果，其中 ' + playable +
-      ' 条可直接获取音频 · 耗时 ' + data.tookMs + ' ms' +
-      (data.cached ? ' · 命中本地检索缓存' : '') +
-      ' · <span class="dot-play"></span> 可先试听再下载 · 热度为平台热度分（0-100），评论为评论总数（平台未公开播放量与下载量）';
     if (!state.results.length) {
       el.searchList.innerHTML =
-        '<div class="empty"><strong>没有找到结果</strong>换个写法试试，比如只填歌名，或加上「翻唱」「钢琴版」。</div>';
+        '<div class="empty"><strong>没有找到能获取的音频</strong>换个写法试试：只填歌名、加上「翻唱」「钢琴版」，或换个音源。</div>';
+    } else {
+      renderSearch();
     }
+    renderSearchHint(data);
+    renderMoreButton();
   } catch (err) {
-    el.searchList.innerHTML = '<div class="empty"><strong>检索失败</strong>' + esc(err.message) + '</div>';
-    toast(err.message, true);
+    if (append) {
+      toast('加载更多失败：' + err.message, true);
+    } else {
+      el.searchList.innerHTML = '<div class="empty"><strong>检索失败</strong>' + esc(err.message) + '</div>';
+      toast(err.message, true);
+    }
   } finally {
+    state.loadingMore = false;
+    el.btnLoadMore.disabled = false;
+    el.btnLoadMore.textContent = '加载更多';
     state.searching = false;
     el.btnSearch.disabled = false;
     el.btnSearch.textContent = '检索';
   }
+}
+
+function doSearch(event) {
+  if (event) event.preventDefault();
+  runSearch(0, false);
+}
+
+async function loadMore() {
+  if (state.loadingMore || !state.hasMore) return;
+  await runSearch(state.searchNextOffset, true);
 }
 
 async function downloadItem(uid, btn) {
@@ -763,6 +834,7 @@ async function startSync() {
 /* ------------------------------ 事件绑定 ------------------------------ */
 
 el.searchForm.addEventListener('submit', doSearch);
+el.btnLoadMore.addEventListener('click', loadMore);
 
 el.sortSelect.addEventListener('change', () => {
   if (!state.resultsRaw.length) return;

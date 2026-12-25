@@ -741,6 +741,9 @@ html[data-layout="float"] .app { padding-bottom: 0; }
 
 html[data-layout="float"] .player {
   display: flex;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
   left: auto;
   right: 18px;
   bottom: 18px;
@@ -772,6 +775,8 @@ html[data-layout="float"] #nowCover {
 html[data-layout="float"] body.is-playing #nowCover { animation-play-state: running; }
 
 /* 悬浮小窗时歌词面板贴着卡片上方 */
+html[data-layout="float"] .player.dragging { cursor: grabbing; }
+
 html[data-layout="float"] .lyrics-panel {
   left: auto;
   right: 18px;

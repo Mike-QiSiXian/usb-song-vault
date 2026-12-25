@@ -57,6 +57,7 @@ const el = {
   btnLyrics: $('#btnLyrics'),
   btnLayout: $('#btnLayout'),
   layoutMenu: $('#layoutMenu'),
+  player: $('#player'),
   lyricsPanel: $('#lyricsPanel'),
   lyricsBody: $('#lyricsBody'),
   lyricsSource: $('#lyricsSource'),
@@ -439,6 +440,72 @@ async function downloadItem(uid, btn) {
 
 const LAYOUT_LABELS = { bar: '底部播放条', float: '悬浮小窗', stage: '全屏唱片' };
 
+let floatPos = null; // 悬浮小窗拖到过的位置
+let dragState = null;
+let lyricsAutoOpened = false; // 歌词是否由全屏模式自动带出
+
+function readFloatPos() {
+  try {
+    const raw = localStorage.getItem('playerFloatPos');
+    if (!raw) return null;
+    const pos = JSON.parse(raw);
+    if (typeof pos.left === 'number' && typeof pos.top === 'number') return pos;
+  } catch (err) {
+    /* 忽略损坏的位置数据 */
+  }
+  return null;
+}
+
+function clampFloat(left, top) {
+  const w = el.player.offsetWidth || 348;
+  const h = el.player.offsetHeight || 200;
+  return {
+    left: Math.min(Math.max(8, left), Math.max(8, window.innerWidth - w - 8)),
+    top: Math.min(Math.max(8, top), Math.max(8, window.innerHeight - h - 8)),
+  };
+}
+
+function applyFloatPos(pos) {
+  floatPos = pos ? clampFloat(pos.left, pos.top) : null;
+  if (floatPos) {
+    el.player.style.left = floatPos.left + 'px';
+    el.player.style.top = floatPos.top + 'px';
+    el.player.style.right = 'auto';
+    el.player.style.bottom = 'auto';
+  } else {
+    el.player.style.left = '';
+    el.player.style.top = '';
+    el.player.style.right = '';
+    el.player.style.bottom = '';
+  }
+  updateFloatLyrics();
+}
+
+// 悬浮小窗时歌词面板贴着卡片：优先放上方，上方放不下就放下方
+function updateFloatLyrics() {
+  const panel = el.lyricsPanel;
+  const isFloat = state.playerLayout === 'float';
+  if (!isFloat || panel.classList.contains('hidden')) {
+    panel.style.left = '';
+    panel.style.top = '';
+    panel.style.right = '';
+    panel.style.bottom = '';
+    panel.style.width = '';
+    return;
+  }
+  const rect = el.player.getBoundingClientRect();
+  const width = Math.min(348, window.innerWidth - 16);
+  const height = panel.offsetHeight || 240;
+  const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+  let top = rect.top - height - 10;
+  if (top < 8) top = Math.min(window.innerHeight - height - 8, rect.bottom + 10);
+  panel.style.left = left + 'px';
+  panel.style.top = Math.max(8, top) + 'px';
+  panel.style.right = 'auto';
+  panel.style.bottom = 'auto';
+  panel.style.width = width + 'px';
+}
+
 function applyLayout(layout, silent) {
   const next = LAYOUT_LABELS[layout] ? layout : 'bar';
   state.playerLayout = next;
@@ -452,6 +519,22 @@ function applyLayout(layout, silent) {
     /* 隐私模式下忽略 */
   }
   el.layoutMenu.classList.add('hidden');
+
+  // 悬浮小窗恢复上次拖到的位置；其它布局清掉内联定位
+  applyFloatPos(next === 'float' ? readFloatPos() : null);
+
+  // 全屏唱片自动带出右侧歌词；退出时若歌词是自动打开的，顺手收起
+  if (next === 'stage') {
+    if (!state.lyricsOpen) {
+      setLyricsOpen(true);
+      lyricsAutoOpened = true;
+    }
+  } else if (lyricsAutoOpened) {
+    setLyricsOpen(false);
+    lyricsAutoOpened = false;
+  }
+
+  updateFloatLyrics();
   if (!silent) toast('播放器样式：' + LAYOUT_LABELS[next]);
 }
 
@@ -465,6 +548,59 @@ el.layoutMenu.addEventListener('click', (event) => {
 });
 document.addEventListener('click', (event) => {
   if (!event.target.closest('.layout-wrap')) el.layoutMenu.classList.add('hidden');
+});
+
+/* 悬浮小窗拖动：按住封面/标题等空白处拖，按钮与进度条不参与 */
+el.player.addEventListener('pointerdown', (event) => {
+  if (state.playerLayout !== 'float') return;
+  if (event.target.closest('button, input, select, textarea, a, .progress, .lyrics-panel')) return;
+  const rect = el.player.getBoundingClientRect();
+  dragState = { dx: event.clientX - rect.left, dy: event.clientY - rect.top, moved: false };
+  el.player.classList.add('dragging');
+  try {
+    el.player.setPointerCapture(event.pointerId);
+  } catch (err) {
+    /* 合成事件下可能失败，忽略 */
+  }
+});
+
+el.player.addEventListener('pointermove', (event) => {
+  if (!dragState) return;
+  dragState.moved = true;
+  const pos = clampFloat(event.clientX - dragState.dx, event.clientY - dragState.dy);
+  el.player.style.left = pos.left + 'px';
+  el.player.style.top = pos.top + 'px';
+  el.player.style.right = 'auto';
+  el.player.style.bottom = 'auto';
+  updateFloatLyrics();
+});
+
+function endFloatDrag(event) {
+  if (!dragState) return;
+  const moved = dragState.moved;
+  dragState = null;
+  el.player.classList.remove('dragging');
+  try {
+    el.player.releasePointerCapture(event.pointerId);
+  } catch (err) {
+    /* 忽略 */
+  }
+  if (!moved) return;
+  const rect = el.player.getBoundingClientRect();
+  floatPos = { left: Math.round(rect.left), top: Math.round(rect.top) };
+  try {
+    localStorage.setItem('playerFloatPos', JSON.stringify(floatPos));
+  } catch (err) {
+    /* 忽略 */
+  }
+  updateFloatLyrics();
+}
+el.player.addEventListener('pointerup', endFloatDrag);
+el.player.addEventListener('pointercancel', endFloatDrag);
+
+window.addEventListener('resize', () => {
+  if (state.playerLayout === 'float' && floatPos) applyFloatPos(floatPos);
+  else updateFloatLyrics();
 });
 
 /* ------------------------------ 歌词 ------------------------------ */
@@ -503,6 +639,7 @@ function setLyricsOpen(open) {
     if (state.current) loadLyrics(state.current);
     else el.lyricsBody.innerHTML = '<div class="lyrics-empty">播放一首歌后显示歌词</div>';
   }
+  updateFloatLyrics();
 }
 
 async function loadLyrics(item) {
@@ -543,6 +680,7 @@ function applyLyrics(data) {
     .map((line, i) => '<div class="lyric-line" data-i="' + i + '">' + esc(line.text) + '</div>')
     .join('');
   syncLyrics(audio.currentTime || 0, true);
+  updateFloatLyrics();
 }
 
 // 按播放进度高亮当前行并滚动到中间

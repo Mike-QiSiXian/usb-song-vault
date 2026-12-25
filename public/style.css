@@ -791,25 +791,28 @@ html[data-layout="stage"] .app { padding-bottom: 0; }
 html[data-layout="stage"] body { overflow: hidden; }
 
 html[data-layout="stage"] .player {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 32vw);
+  grid-template-rows: auto auto auto;
+  align-content: center;
+  align-items: center;
   inset: 0;
   height: 100%;
   border: 0;
-  gap: 26px;
-  padding: 40px 6vw 40px 9vw;
+  gap: 20px 5vw;
+  padding: 40px 5vw 40px 8vw;
   background: radial-gradient(1200px 700px at 18% 20%, rgba(53, 224, 176, 0.10), transparent 62%), var(--bg);
   z-index: 40;
 }
 
 html[data-layout="stage"] .player-now {
+  grid-column: 1;
+  grid-row: 1;
   flex-direction: row;
   align-items: center;
   gap: 30px;
   text-align: left;
-  max-width: 56vw;
+  max-width: 100%;
 }
 
 html[data-layout="stage"] #nowCover {
@@ -844,6 +847,8 @@ html[data-layout="stage"] .now-title { font-size: 24px; }
 html[data-layout="stage"] .now-artist { font-size: 13px; margin-top: 6px; }
 
 html[data-layout="stage"] .player-center {
+  grid-column: 1;
+  grid-row: 2;
   width: min(46vw, 520px);
 }
 
@@ -851,20 +856,33 @@ html[data-layout="stage"] .controls { gap: 18px; }
 html[data-layout="stage"] .play-btn { width: 52px; height: 52px; }
 
 html[data-layout="stage"] .player-right {
+  grid-column: 1;
+  grid-row: 3;
   justify-content: flex-start;
   gap: 14px;
 }
 
-/* 全屏时歌词放在右侧，形成左唱片右歌词 */
+/* 全屏播放器的歌词区：作为右列参与排版，不用悬浮卡片外观 */
 html[data-layout="stage"] .lyrics-panel {
-  left: auto;
-  right: 4vw;
-  bottom: 12vh;
+  position: static;
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  align-self: center;
+  width: auto;
+  max-height: min(54vh, 420px);
   transform: none;
-  width: min(30vw, 400px);
-  max-height: 56vh;
-  z-index: 45;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  z-index: auto;
 }
+
+html[data-layout="stage"] .lyrics-head { display: none; }
+html[data-layout="stage"] .lyrics-body { padding: 0 6px; }
+html[data-layout="stage"] .lyric-line { font-size: 15px; }
+html[data-layout="stage"] .lyric-line.active { font-size: 18px; }
 
 @keyframes vinyl-spin {
   from { transform: rotate(0deg); }

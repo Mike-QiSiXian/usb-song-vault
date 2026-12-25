@@ -443,6 +443,20 @@ const LAYOUT_LABELS = { bar: '底部播放条', float: '悬浮小窗', stage: '�
 let floatPos = null; // 悬浮小窗拖到过的位置
 let dragState = null;
 let lyricsAutoOpened = false; // 歌词是否由全屏模式自动带出
+let lyricsHome = null; // 歌词面板原本的 DOM 位置（全屏模式会把它并进播放器）
+
+// 全屏唱片时把歌词面板并入播放器，让歌词真正落在唱片右侧的布局区域
+function mountLyricsInStage() {
+  if (!lyricsHome) lyricsHome = { parent: el.lyricsPanel.parentNode, next: el.lyricsPanel.nextSibling };
+  if (el.lyricsPanel.parentNode !== el.player) el.player.appendChild(el.lyricsPanel);
+}
+
+function unmountLyricsFromStage() {
+  if (!lyricsHome) return;
+  if (el.lyricsPanel.parentNode !== lyricsHome.parent) {
+    lyricsHome.parent.insertBefore(el.lyricsPanel, lyricsHome.next);
+  }
+}
 
 function readFloatPos() {
   try {
@@ -522,6 +536,10 @@ function applyLayout(layout, silent) {
 
   // 悬浮小窗恢复上次拖到的位置；其它布局清掉内联定位
   applyFloatPos(next === 'float' ? readFloatPos() : null);
+
+  // 全屏唱片：歌词并入播放器布局；其它样式放回原位置
+  if (next === 'stage') mountLyricsInStage();
+  else unmountLyricsFromStage();
 
   // 全屏唱片自动带出右侧歌词；退出时若歌词是自动打开的，顺手收起
   if (next === 'stage') {
@@ -699,7 +717,11 @@ function syncLyrics(seconds, force) {
   for (let i = 0; i < nodes.length; i += 1) nodes[i].classList.toggle('active', i === index);
   if (index >= 0 && nodes[index]) {
     const body = el.lyricsBody;
-    const top = nodes[index].offsetTop - body.clientHeight / 2 + nodes[index].clientHeight / 2;
+    // 用相对滚动容器的位置计算，避免 offsetParent 因布局切换而改变导致滚动错位
+    const bodyRect = body.getBoundingClientRect();
+    const nodeRect = nodes[index].getBoundingClientRect();
+    const offset = nodeRect.top - bodyRect.top + body.scrollTop;
+    const top = offset - body.clientHeight / 2 + nodeRect.height / 2;
     body.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
   }
 }

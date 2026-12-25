@@ -728,15 +728,23 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/open-folder' && req.method === 'POST') {
       ensureDir(library.LIB_DIR);
-      // 直接 spawn 资源管理器：exec 会经 cmd.exe 执行，GUI 版 exe 下会先闪一个终端窗口
-      const opener =
-        process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+      // 走系统 shell（cmd 的 start，等同双击文件夹）最稳；windowsHide 保证 GUI 版 exe 不闪控制台。
+      // 直接 spawn explorer.exe 在本机实测经常只是起个进程、不弹窗口，故不采用。
       try {
-        spawn(opener, [library.LIB_DIR], { detached: true, stdio: 'ignore', windowsHide: true })
-          .on('error', () => {})
-          .unref();
+        let child;
+        if (process.platform === 'win32') {
+          child = spawn('cmd', ['/c', 'start', '', library.LIB_DIR], { windowsHide: true, stdio: 'ignore' });
+        } else {
+          const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
+          child = spawn(opener, [library.LIB_DIR], { detached: true, stdio: 'ignore' });
+        }
+        child.on('error', (err) => console.error('打开目录失败：' + err.message));
+        child.on('exit', (code) => {
+          if (code) console.error('打开目录命令退出码：' + code);
+        });
+        child.unref();
       } catch (err) {
-        /* 打不开目录不影响接口返回 */
+        console.error('打开目录异常：' + err.message);
       }
       return sendJson(res, 200, { ok: true, dir: library.LIB_DIR });
     }

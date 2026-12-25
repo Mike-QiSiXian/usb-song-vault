@@ -912,10 +912,12 @@ function watchSyncJob(jobId) {
       try {
         const data = await api('/api/sync/' + encodeURIComponent(jobId));
         const job = data.job;
-        const ratio = job.total ? (job.copied + job.failed) / job.total : 1;
+        const handled = job.copied + job.failed + (job.skipped || 0);
+        const ratio = job.total ? handled / job.total : 1;
         el.syncFill.style.width = Math.round(ratio * 100) + '%';
         el.syncText.textContent =
-          '已复制 ' + job.copied + '/' + job.total + ' 首 · ' + fmtSize(job.bytes) +
+          '已复制 ' + job.copied + ' 首' + (job.skipped ? ' · 跳过 ' + job.skipped + ' 首（U 盘已有）' : '') +
+          ' · 共 ' + job.total + ' 首 · ' + fmtSize(job.bytes) +
           (job.current ? ' · 正在复制：' + job.current : '');
         if (job.done) {
           clearInterval(timer);
@@ -926,13 +928,14 @@ function watchSyncJob(jobId) {
             finishSyncButton('error');
             toast(job.error, true);
           } else {
-            const message =
-              '同步完成：' + job.copied + ' 首' + (job.failed ? '，失败 ' + job.failed + ' 首' : '') +
-              ' → ' + job.targetDir;
+            const parts = ['新增 ' + job.copied + ' 首'];
+            if (job.skipped) parts.push('跳过 ' + job.skipped + ' 首（U 盘已有）');
+            if (job.failed) parts.push('失败 ' + job.failed + ' 首');
+            const message = '同步完成：' + parts.join('，') + ' → ' + job.targetDir;
             el.syncText.textContent = message + (job.errors.length ? '（' + job.errors[0] + '）' : '');
             el.syncHint.textContent = '已同步到 ' + job.targetDir + '，可直接拔下 U 盘使用。';
             finishSyncButton(job.failed ? 'error' : 'done');
-            toast('同步完成，共 ' + job.copied + ' 首', job.failed > 0);
+            toast('同步完成，新增 ' + job.copied + ' 首' + (job.skipped ? '，跳过 ' + job.skipped + ' 首' : ''), job.failed > 0);
           }
           resolve(job);
         }

@@ -700,15 +700,19 @@ const server = http.createServer(async (req, res) => {
       }));
       if (!tracks.length) return sendJson(res, 400, { error: '曲库为空，先下载几首歌再同步' });
 
-      const needBytes = tracks.reduce((sum, t) => sum + t.size, 0);
-      if (target.freeBytes && needBytes > target.freeBytes) {
+      // 增量：目标端已存在且大小一致的歌会跳过，空间只需按待拷贝部分算
+      const prepared = sync.planSync(tracks, target.id, body.folder);
+      if (target.freeBytes && prepared.needBytes > target.freeBytes) {
         return sendJson(res, 400, {
-          error: 'U 盘空间不足：需要 ' + Math.ceil(needBytes / 1048576) + ' MB，剩余 ' + Math.floor(target.freeBytes / 1048576) + ' MB',
+          error:
+            'U 盘空间不足：需要 ' + Math.ceil(prepared.needBytes / 1048576) + ' MB' +
+            (prepared.skipped.length ? '（已跳过 ' + prepared.skipped.length + ' 首相同歌曲）' : '') +
+            '，剩余 ' + Math.floor(target.freeBytes / 1048576) + ' MB',
         });
       }
 
       const job = sync.startSync(tracks, target.id, body.folder);
-      return sendJson(res, 200, { job });
+      return sendJson(res, 200, { job, skipped: prepared.skipped.length });
     }
 
     if (pathname.startsWith('/api/sync/') && req.method === 'GET') {

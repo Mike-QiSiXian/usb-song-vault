@@ -15,6 +15,8 @@ const state = {
   searchNextOffset: 0,
   hasMore: false,
   loadingMore: false,
+  // 播放器样式：bar 底部条 / float 悬浮小窗 / stage 全屏唱片
+  playerLayout: 'bar',
   // 歌词面板
   lyricsOpen: false,
   lyricsLines: [],
@@ -53,6 +55,8 @@ const el = {
   syncText: $('#syncText'),
   btnQueue: $('#btnQueue'),
   btnLyrics: $('#btnLyrics'),
+  btnLayout: $('#btnLayout'),
+  layoutMenu: $('#layoutMenu'),
   lyricsPanel: $('#lyricsPanel'),
   lyricsBody: $('#lyricsBody'),
   lyricsSource: $('#lyricsSource'),
@@ -430,6 +434,38 @@ async function downloadItem(uid, btn) {
     btn.textContent = original;
   }
 }
+
+/* ------------------------------ 播放器样式 ------------------------------ */
+
+const LAYOUT_LABELS = { bar: '底部播放条', float: '悬浮小窗', stage: '全屏唱片' };
+
+function applyLayout(layout, silent) {
+  const next = LAYOUT_LABELS[layout] ? layout : 'bar';
+  state.playerLayout = next;
+  document.documentElement.dataset.layout = next;
+  el.layoutMenu.querySelectorAll('[data-layout]').forEach((btn) => {
+    btn.classList.toggle('current', btn.dataset.layout === next);
+  });
+  try {
+    localStorage.setItem('playerLayout', next);
+  } catch (err) {
+    /* 隐私模式下忽略 */
+  }
+  el.layoutMenu.classList.add('hidden');
+  if (!silent) toast('播放器样式：' + LAYOUT_LABELS[next]);
+}
+
+el.btnLayout.addEventListener('click', (event) => {
+  event.stopPropagation();
+  el.layoutMenu.classList.toggle('hidden');
+});
+el.layoutMenu.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-layout]');
+  if (btn) applyLayout(btn.dataset.layout);
+});
+document.addEventListener('click', (event) => {
+  if (!event.target.closest('.layout-wrap')) el.layoutMenu.classList.add('hidden');
+});
 
 /* ------------------------------ 歌词 ------------------------------ */
 
@@ -1186,12 +1222,14 @@ el.queueList.addEventListener('click', (event) => {
 
 audio.addEventListener('play', () => {
   state.playing = true;
+  document.body.classList.add('is-playing');
   updatePlayIcon();
   renderSearch();
   renderLibrary();
 });
 audio.addEventListener('pause', () => {
   state.playing = false;
+  document.body.classList.remove('is-playing');
   updatePlayIcon();
   renderSearch();
   renderLibrary();
@@ -1345,6 +1383,13 @@ try {
 applyPlayMode(savedPlayMode, true);
 applyTheme(document.documentElement.dataset.theme || 'dark', true);
 bindLyrics();
+let savedLayout = 'bar';
+try {
+  savedLayout = localStorage.getItem('playerLayout') || 'bar';
+} catch (err) {
+  savedLayout = 'bar';
+}
+applyLayout(savedLayout, true);
 try {
   if (localStorage.getItem('lyricsOpen') === '1') setLyricsOpen(true);
 } catch (err) {

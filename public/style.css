@@ -698,6 +698,178 @@ input[type="range"]::-webkit-slider-thumb {
 
 .volume-tip.show { opacity: 1; }
 
+/* ---------------- 播放器样式切换菜单 ---------------- */
+.layout-wrap { position: relative; display: flex; align-items: center; }
+
+.layout-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  min-width: 132px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--queue-bg);
+  box-shadow: var(--modal-shadow);
+  z-index: 60;
+}
+
+.layout-menu button {
+  cursor: pointer;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  font-family: inherit;
+}
+
+.layout-menu button:hover { background: var(--icon-hover); }
+
+.layout-menu button.current {
+  color: var(--accent);
+  background: rgba(53, 224, 176, 0.10);
+}
+
+/* ---------------- 悬浮小窗 ---------------- */
+html[data-layout="float"] .app { padding-bottom: 0; }
+
+html[data-layout="float"] .player {
+  display: flex;
+  left: auto;
+  right: 18px;
+  bottom: 18px;
+  width: 348px;
+  height: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--modal-shadow);
+  background: var(--queue-bg);
+}
+
+html[data-layout="float"] .player-now { width: 100%; }
+html[data-layout="float"] .player-center { width: 100%; }
+html[data-layout="float"] .player-right { width: 100%; justify-content: flex-start; }
+html[data-layout="float"] .now-title { font-size: 13px; }
+
+html[data-layout="float"] #nowCover {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  animation: vinyl-spin 16s linear infinite;
+  animation-play-state: paused;
+}
+
+html[data-layout="float"] body.is-playing #nowCover { animation-play-state: running; }
+
+/* 悬浮小窗时歌词面板贴着卡片上方 */
+html[data-layout="float"] .lyrics-panel {
+  left: auto;
+  right: 18px;
+  bottom: 262px;
+  transform: none;
+  width: 348px;
+  max-height: 240px;
+}
+
+/* ---------------- 全屏唱片页 ---------------- */
+html[data-layout="stage"] .app { padding-bottom: 0; }
+html[data-layout="stage"] body { overflow: hidden; }
+
+html[data-layout="stage"] .player {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  inset: 0;
+  height: 100%;
+  border: 0;
+  gap: 26px;
+  padding: 40px 6vw 40px 9vw;
+  background: radial-gradient(1200px 700px at 18% 20%, rgba(53, 224, 176, 0.10), transparent 62%), var(--bg);
+  z-index: 40;
+}
+
+html[data-layout="stage"] .player-now {
+  flex-direction: row;
+  align-items: center;
+  gap: 30px;
+  text-align: left;
+  max-width: 56vw;
+}
+
+html[data-layout="stage"] #nowCover {
+  width: clamp(180px, 24vw, 280px);
+  height: clamp(180px, 24vw, 280px);
+  border-radius: 50%;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
+  animation: vinyl-spin 20s linear infinite;
+  animation-play-state: paused;
+}
+
+/* 黑胶中心孔 */
+html[data-layout="stage"] #nowCover::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14%;
+  height: 14%;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 3px var(--line);
+}
+
+html[data-layout="stage"] body.is-playing #nowCover { animation-play-state: running; }
+
+html[data-layout="stage"] .player-now .cover { position: relative; }
+
+html[data-layout="stage"] .player-meta { text-align: left; }
+html[data-layout="stage"] .now-title { font-size: 24px; }
+html[data-layout="stage"] .now-artist { font-size: 13px; margin-top: 6px; }
+
+html[data-layout="stage"] .player-center {
+  width: min(46vw, 520px);
+}
+
+html[data-layout="stage"] .controls { gap: 18px; }
+html[data-layout="stage"] .play-btn { width: 52px; height: 52px; }
+
+html[data-layout="stage"] .player-right {
+  justify-content: flex-start;
+  gap: 14px;
+}
+
+/* 全屏时歌词放在右侧，形成左唱片右歌词 */
+html[data-layout="stage"] .lyrics-panel {
+  left: auto;
+  right: 4vw;
+  bottom: 12vh;
+  transform: none;
+  width: min(30vw, 400px);
+  max-height: 56vh;
+  z-index: 45;
+}
+
+@keyframes vinyl-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #nowCover { animation: none !important; }
+}
+
 /* ---------------- 播放队列抽屉 ---------------- */
 .queue-btn { position: relative; }
 

@@ -136,6 +136,16 @@
       </div>
 
       <div class="player-right">
+        <div class="layout-wrap">
+          <button class="icon-btn small" id="btnLayout" title="播放器样式">
+            <svg viewBox="0 0 24 24"><path d="M3 5h18v4.5H3zM3 11.5h18V16H3zM3 18h12v2H3z"/></svg>
+          </button>
+          <div class="layout-menu hidden" id="layoutMenu">
+            <button type="button" data-layout="bar">底部播放条</button>
+            <button type="button" data-layout="float">悬浮小窗</button>
+            <button type="button" data-layout="stage">全屏唱片</button>
+          </div>
+        </div>
         <button class="icon-btn small lyrics-btn" id="btnLyrics" title="歌词">
           <span class="lyrics-btn-text">词</span>
         </button>

@@ -391,6 +391,14 @@ body {
 /* 歌词按钮处于展开状态时高亮 */
 #btnLyrics.active { color: var(--accent); }
 
+/* 歌词按钮用「词」字，比线条图标更好认 */
+.lyrics-btn-text {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.5px;
+}
+
 .row {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr) 84px 138px auto;

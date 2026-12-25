@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
-const { exec, spawn } = require('child_process');
+const { spawn } = require('child_process');
 
 const netease = require('./lib/netease');
 const itunes = require('./lib/itunes');
@@ -728,12 +728,15 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/open-folder' && req.method === 'POST') {
       ensureDir(library.LIB_DIR);
-      if (process.platform === 'win32') {
-        exec('explorer "' + library.LIB_DIR + '"');
-      } else if (process.platform === 'darwin') {
-        exec('open "' + library.LIB_DIR + '"');
-      } else {
-        exec('xdg-open "' + library.LIB_DIR + '"');
+      // 直接 spawn 资源管理器：exec 会经 cmd.exe 执行，GUI 版 exe 下会先闪一个终端窗口
+      const opener =
+        process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+      try {
+        spawn(opener, [library.LIB_DIR], { detached: true, stdio: 'ignore', windowsHide: true })
+          .on('error', () => {})
+          .unref();
+      } catch (err) {
+        /* 打不开目录不影响接口返回 */
       }
       return sendJson(res, 200, { ok: true, dir: library.LIB_DIR });
     }
@@ -788,7 +791,7 @@ function openClientWindow(port) {
   const browser = findBrowserExe();
   try {
     if (!browser) {
-      spawn('cmd', ['/c', 'start', '', target], { detached: true, stdio: 'ignore' }).unref();
+      spawn('cmd', ['/c', 'start', '', target], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
       return;
     }
     const profileDir = path.join(ROOT, 'data', 'app-profile');

@@ -88,6 +88,7 @@ const el = {
   timeCur: $('#timeCur'),
   timeDur: $('#timeDur'),
   volume: $('#volume'),
+  volumeTip: $('#volumeTip'),
   btnVol: $('#btnVol'),
   iconVol: $('#iconVol'),
   iconVolMuted: $('#iconVolMuted'),
@@ -1274,12 +1275,23 @@ function applyVolumeVisual() {
   el.volume.title = muted ? '已静音，点击按钮或拖动滑块恢复' : '音量 ' + Math.round(audio.volume * 100) + '%';
 }
 
+let volumeTipTimer = null;
+
+// 拖动时实时显示音量百分比，停手 2 秒后淡出
+function showVolumeTip() {
+  el.volumeTip.textContent = Math.round(audio.volume * 100) + '%';
+  el.volumeTip.classList.add('show');
+  clearTimeout(volumeTipTimer);
+  volumeTipTimer = setTimeout(() => el.volumeTip.classList.remove('show'), 2000);
+}
+
 el.volume.addEventListener('input', () => {
   const value = Number(el.volume.value);
   audio.volume = value;
   audio.muted = value === 0;
   if (value > 0) lastVolume = value;
   applyVolumeVisual();
+  showVolumeTip();
 });
 el.btnVol.addEventListener('click', () => {
   if (audio.muted || audio.volume === 0) {

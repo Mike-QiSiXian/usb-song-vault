@@ -143,8 +143,12 @@
           <svg viewBox="0 0 24 24"><path d="M4 6h11v2H4zM4 11h11v2H4zM4 16h7v2H4zM19 5v10.1a2.5 2.5 0 1 1-2-2.45V7z"/></svg>
           <span class="queue-badge" id="queueCount">0</span>
         </button>
-        <button class="icon-btn small" id="btnVol" title="静音/取消静音">
-          <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
+        <button class="icon-btn small" id="btnVol" title="静音">
+          <svg viewBox="0 0 24 24" id="iconVol"><path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
+          <svg viewBox="0 0 24 24" id="iconVolMuted" class="hidden">
+            <path d="M4 9v6h4l5 4V5L8 9H4z"/>
+            <path d="M16.2 9.4l4.6 5.2M20.8 9.4l-4.6 5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
         </button>
         <input type="range" id="volume" min="0" max="1" step="0.01" value="0.8" />
         <span class="badge-source" id="nowBadge"></span>

@@ -89,6 +89,8 @@ const el = {
   timeDur: $('#timeDur'),
   volume: $('#volume'),
   btnVol: $('#btnVol'),
+  iconVol: $('#iconVol'),
+  iconVolMuted: $('#iconVolMuted'),
   toast: $('#toast'),
 };
 
@@ -1260,13 +1262,36 @@ el.progress.addEventListener('pointerup', (event) => {
   }
 });
 
+// 静音状态与音量条保持一致：静音时滑块回到 0，取消静音恢复上次音量
+let lastVolume = 0.8;
+
+function applyVolumeVisual() {
+  const muted = audio.muted || audio.volume === 0;
+  el.iconVol.classList.toggle('hidden', muted);
+  el.iconVolMuted.classList.toggle('hidden', !muted);
+  el.volume.value = muted ? '0' : String(audio.volume);
+  el.btnVol.title = muted ? '取消静音' : '静音';
+  el.volume.title = muted ? '已静音，点击按钮或拖动滑块恢复' : '音量 ' + Math.round(audio.volume * 100) + '%';
+}
+
 el.volume.addEventListener('input', () => {
-  audio.volume = Number(el.volume.value);
-  audio.muted = audio.volume === 0;
+  const value = Number(el.volume.value);
+  audio.volume = value;
+  audio.muted = value === 0;
+  if (value > 0) lastVolume = value;
+  applyVolumeVisual();
 });
 el.btnVol.addEventListener('click', () => {
-  audio.muted = !audio.muted;
-  toast(audio.muted ? '已静音' : '已取消静音');
+  if (audio.muted || audio.volume === 0) {
+    audio.muted = false;
+    audio.volume = lastVolume > 0 ? lastVolume : 0.8;
+    toast('已取消静音');
+  } else {
+    lastVolume = audio.volume;
+    audio.muted = true;
+    toast('已静音');
+  }
+  applyVolumeVisual();
 });
 
 document.addEventListener('keydown', (event) => {
@@ -1297,6 +1322,8 @@ function updateRowsSavedState() {
 }
 
 audio.volume = Number(el.volume.value);
+lastVolume = audio.volume || 0.8;
+applyVolumeVisual();
 let savedPlayMode = 'list';
 try {
   savedPlayMode = localStorage.getItem('playMode') || 'list';

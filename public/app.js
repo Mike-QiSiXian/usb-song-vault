@@ -68,6 +68,9 @@ const el = {
   playlistSyncNote: $('#playlistSyncNote'),
   playlistInfo: $('#playlistInfo'),
   playlistTracks: $('#playlistTracks'),
+  playlistSearch: $('#playlistSearch'),
+  playlistOnlyPending: $('#playlistOnlyPending'),
+  playlistCount: $('#playlistCount'),
   playlistActions: $('#playlistActions'),
   btnPlaylistSync: $('#btnPlaylistSync'),
   btnPlaylistStart: $('#btnPlaylistStart'),
@@ -730,6 +733,17 @@ function closePlaylistModal() {
   el.playlistMask.classList.add('hidden');
 }
 
+// 歌单内筛选：关键词匹配歌名 / 歌手 / 专辑，可只看还没入库的
+function playlistVisibleTracks() {
+  const q = (el.playlistSearch.value || '').trim().toLowerCase();
+  const onlyPending = el.playlistOnlyPending.checked;
+  return state.playlistTracks.filter((t) => {
+    if (onlyPending && t.downloaded) return false;
+    if (!q) return true;
+    return [t.title, t.artist, t.album].filter(Boolean).join(' ').toLowerCase().includes(q);
+  });
+}
+
 function renderPlaylistDetail() {
   const info = state.playlist;
   if (!info) {
@@ -737,6 +751,7 @@ function renderPlaylistDetail() {
     el.playlistInfo.classList.add('hidden');
     el.playlistActions.classList.add('hidden');
     el.playlistTracks.innerHTML = '';
+    el.playlistCount.textContent = '';
     return;
   }
   const total = state.playlistTracks.length;
@@ -750,28 +765,100 @@ function renderPlaylistDetail() {
     '<span>' + esc((info.creator ? info.creator + ' · ' : '') + '共 ' + total + ' 首 · 已入库 ' + downloaded + ' 首' +
       (info.truncated ? '（单次最多读取 ' + total + ' 首）' : '')) + '</span>' +
     '<span>最近同步：' + esc(fmtAgo(info.updatedAt)) + '</span></div>';
-  el.playlistTracks.innerHTML = state.playlistTracks
-    .map((t, i) =>
-      '<div class="playlist-row">' +
-      '<span class="pl-index">' + (i + 1) + '</span>' +
-      '<span class="pl-title" title="' + esc(t.title) + '">' + esc(t.title) + '</span>' +
-      '<span class="pl-artist" title="' + esc(t.artist) + '">' + esc(t.artist) + '</span>' +
-      '<span class="pl-dur">' + fmtDuration(t.durationMs) + '</span>' +
-      '<span class="pl-state">' + (t.downloaded ? '<span class="badge badge-saved">已在曲库</span>' : '') + '</span>' +
-      '</div>'
-    )
-    .join('');
+
+  const visible = playlistVisibleTracks();
+  const order = new Map(state.playlistTracks.map((t, i) => [t.uid, i + 1]));
+  el.playlistCount.textContent = visible.length === total ? '共 ' + total + ' 首' : '显示 ' + visible.length + ' / ' + total + ' 首';
+  if (!visible.length) {
+    el.playlistTracks.innerHTML =
+      '<div class="empty"><strong>没有匹配的曲目</strong>换个关键词，或取消「只看未入库」。</div>';
+  } else {
+    el.playlistTracks.innerHTML = visible
+      .map((t) => {
+        const isCurrent = state.current && state.current.kind === 'online' && state.current.uid === t.uid;
+        const playLabel = isCurrent && state.playing ? '暂停' : '试听';
+        return (
+          '<div class="playlist-row" data-uid="' + esc(t.uid) + '">' +
+          '<span class="pl-index">' + (order.get(t.uid) || '') + '</span>' +
+          '<span class="pl-title" title="' + esc(t.title) + '">' + esc(t.title) + '</span>' +
+          '<span class="pl-artist" title="' + esc(t.artist) + '">' + esc(t.artist) + '</span>' +
+          '<span class="pl-dur">' + fmtDuration(t.durationMs) + '</span>' +
+          '<span class="pl-actions">' +
+          '<button class="mini-btn" data-act="preview">' + playLabel + '</button>' +
+          (t.downloaded
+            ? '<span class="badge badge-saved">已在曲库</span>'
+            : '<button class="mini-btn accent" data-act="download">下载</button>') +
+          '</span>' +
+          '</div>'
+        );
+      })
+      .join('');
+  }
+
   el.playlistActions.classList.remove('hidden');
   el.btnPlaylistSync.disabled = false;
   el.btnPlaylistSync.textContent = '与远端同步';
   el.btnPlaylistStart.disabled = pending === 0;
-  el.btnPlaylistStart.textContent = pending ? '下载未入库 ' + pending + ' 首' : '曲目均已入库';
+  el.btnPlaylistStart.textContent = pending ? '下载全部未入库 ' + pending + ' 首' : '曲目均已入库';
+}
+
+// 播放/暂停状态变化时只切换按钮文案，避免整表重绘
+function updatePlaylistPlayButtons() {
+  if (el.playlistMask.classList.contains('hidden')) return;
+  const activeUid = state.current && state.current.kind === 'online' ? state.current.uid : '';
+  el.playlistTracks.querySelectorAll('.playlist-row[data-uid]').forEach((row) => {
+    const btn = row.querySelector('button[data-act="preview"]');
+    if (!btn) return;
+    const isCurrent = state.playing && row.dataset.uid === activeUid;
+    btn.textContent = isCurrent ? '暂停' : '试听';
+  });
+}
+
+// 点歌单里某一首：以当前筛选结果为播放队列，方便连听
+function playPlaylistTrack(uid) {
+  if (state.current && state.current.kind === 'online' && state.current.uid === uid) {
+    if (state.playing) audio.pause();
+    else audio.play().catch((err) => toast('无法播放：' + err.message, true));
+    return;
+  }
+  const visible = playlistVisibleTracks();
+  const list = visible.some((t) => t.uid === uid) ? visible : state.playlistTracks;
+  const index = list.findIndex((t) => t.uid === uid);
+  if (index < 0) return;
+  startQueue(list.map(queueItemFromResult), index);
+}
+
+// 单首按需下载：与检索结果页的下载行为一致，下完就标成「已在曲库」
+async function downloadPlaylistTrack(uid, btn) {
+  const track = state.playlistTracks.find((t) => t.uid === uid);
+  if (!track) return;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>';
+  try {
+    const data = await api('/api/download', { method: 'POST', body: JSON.stringify({ uid }) });
+    track.downloaded = true;
+    track.libraryId = data.track.id;
+    renderStats(data.library);
+    toast((data.duplicate ? '曲库中已存在：' : '已保存到本地：') + data.track.title);
+    await loadLibrary();
+    renderPlaylistDetail();
+    await loadSavedPlaylists();
+  } catch (err) {
+    toast(err.message, true);
+    btn.disabled = false;
+    btn.textContent = '下载';
+  }
 }
 
 // keepStatus：保留同步/下载的提示与进度，用于刷新列表时不让用户看不到结果
 function applyPlaylistDetail(data, keepStatus) {
+  const switched = !state.playlist || state.playlist.id !== data.playlist.id;
   state.playlist = data.playlist;
   state.playlistTracks = data.tracks || [];
+  if (switched) {
+    el.playlistSearch.value = '';
+    el.playlistOnlyPending.checked = false;
+  }
   if (!keepStatus) {
     hidePlaylistNote();
     el.playlistProgress.classList.add('hidden');
@@ -973,6 +1060,17 @@ el.btnPlRefresh.addEventListener('click', async () => {
   toast('歌单列表已刷新');
 });
 el.plSearchInput.addEventListener('input', renderSavedPlaylists);
+el.playlistSearch.addEventListener('input', renderPlaylistDetail);
+el.playlistOnlyPending.addEventListener('change', renderPlaylistDetail);
+el.playlistTracks.addEventListener('click', (event) => {
+  const row = event.target.closest('.playlist-row');
+  if (!row) return;
+  const uid = row.dataset.uid;
+  const btn = event.target.closest('button[data-act]');
+  if (!btn) return playPlaylistTrack(uid);
+  if (btn.dataset.act === 'preview') playPlaylistTrack(uid);
+  if (btn.dataset.act === 'download') downloadPlaylistTrack(uid, btn);
+});
 el.plList.addEventListener('click', (event) => {
   const row = event.target.closest('.row');
   if (!row) return;
@@ -1750,6 +1848,7 @@ audio.addEventListener('play', () => {
   updatePlayIcon();
   renderSearch();
   renderLibrary();
+  updatePlaylistPlayButtons();
 });
 audio.addEventListener('pause', () => {
   state.playing = false;
@@ -1757,6 +1856,7 @@ audio.addEventListener('pause', () => {
   updatePlayIcon();
   renderSearch();
   renderLibrary();
+  updatePlaylistPlayButtons();
 });
 audio.addEventListener('ended', () => {
   if (state.playMode === 'single') {

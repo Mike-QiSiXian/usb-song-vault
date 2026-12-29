@@ -240,6 +240,11 @@
       </div>
       <div class="playlist-sync-note hidden" id="playlistSyncNote"></div>
       <div class="playlist-info hidden" id="playlistInfo"></div>
+      <div class="playlist-tools">
+        <input id="playlistSearch" type="text" placeholder="在歌单里搜索歌名 / 歌手，快速找到想下载的那首" autocomplete="off" />
+        <label class="pl-filter"><input type="checkbox" id="playlistOnlyPending" /> 只看未入库</label>
+        <span class="pl-count" id="playlistCount"></span>
+      </div>
       <div class="playlist-tracks" id="playlistTracks"></div>
       <div class="sync-progress hidden" id="playlistProgress">
         <div class="progress"><div class="progress-fill" id="playlistFill" style="width:0%"></div></div>

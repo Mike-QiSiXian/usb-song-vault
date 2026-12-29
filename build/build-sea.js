@@ -13,6 +13,8 @@ const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 
 const MODULES = [
+  'lib/version.js',
+  'lib/update.js',
   'lib/util.js',
   'lib/tagging.js',
   'lib/netease.js',
@@ -69,7 +71,11 @@ const bootstrap = "\n__load('server.js');\n";
 function main() {
   fs.mkdirSync(DIST, { recursive: true });
 
+  // 版本号只有 package.json 一个来源，exe 里没有 package.json，这里注入成常量给 lib/version.js 读
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+
   let bundle = "'use strict';\n// 由 build/build-sea.js 自动生成，请勿手工修改\n";
+  bundle += 'const __APP_VERSION = ' + JSON.stringify(String(pkg.version || '0.0.0')) + ';\n';
   bundle += preamble;
   MODULES.forEach((rel) => {
     const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');

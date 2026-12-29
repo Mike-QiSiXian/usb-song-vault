@@ -17,6 +17,7 @@ const playlistStore = require('./lib/playlist-store');
 const lyrics = require('./lib/lyrics');
 const drives = require('./lib/drives');
 const sync = require('./lib/sync');
+const update = require('./lib/update');
 const { sha1, ensureDir, readJson, writeJsonAtomic, parseRange } = require('./lib/util');
 
 // 绿色版 exe（Node SEA）运行时前端资源内嵌在可执行文件里
@@ -718,7 +719,45 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/health') {
-      return sendJson(res, 200, { app: APP_ID, port: runtimePort, ok: true, library: library.stats() });
+      return sendJson(res, 200, {
+        app: APP_ID,
+        version: update.currentVersion(),
+        port: runtimePort,
+        ok: true,
+        library: library.stats(),
+      });
+    }
+
+    // ---- 检查更新 / 自动更新 ----
+    if (pathname === '/api/update/check' && req.method === 'GET') {
+      return sendJson(res, 200, await update.check({ force: url.searchParams.get('force') === '1' }));
+    }
+
+    if (pathname === '/api/update/status') {
+      return sendJson(res, 200, update.statusSnapshot());
+    }
+
+    if (pathname === '/api/update/download' && req.method === 'POST') {
+      const info = await update.check({});
+      if (!info.hasUpdate) return sendJson(res, 400, { error: '当前已是最新版本' });
+      try {
+        update.startDownload();
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+      return sendJson(res, 200, update.statusSnapshot());
+    }
+
+    if (pathname === '/api/update/apply' && req.method === 'POST') {
+      try {
+        await update.apply();
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+      // 已写下替换标记并拉起了一个自身副本；本进程退出后由它完成替换并重启新版本
+      sendJson(res, 200, { ok: true, restart: true });
+      setTimeout(() => process.exit(0), 800);
+      return;
     }
 
     if (pathname === '/api/lyrics' && req.method === 'GET') {
@@ -1100,7 +1139,41 @@ async function listenWithFallback(server) {
   return { port: server.address().port };
 }
 
+// 等某个进程退出（更新重启时用），超时也放行，避免永远卡住
+function waitProcessExit(pid, timeoutMs) {
+  return new Promise((resolve) => {
+    const deadline = Date.now() + timeoutMs;
+    const timer = setInterval(() => {
+      let alive = false;
+      try {
+        process.kill(pid, 0);
+        alive = true;
+      } catch (err) {
+        alive = false;
+      }
+      if (!alive || Date.now() > deadline) {
+        clearInterval(timer);
+        resolve();
+      }
+    }, 200);
+  });
+}
+
 (async () => {
+  // 待替换的新 exe：启动阶段换掉自己（这时还没监听端口，exe 可以改名挪走）
+  // 「立即更新」时旧进程会带 --update-restart <旧PID> 再拉一个自己，等旧进程退出后再拉起新版
+  const restartIndex = process.argv.indexOf('--update-restart');
+  const waitPid = restartIndex > 0 ? Number(process.argv[restartIndex + 1]) || 0 : 0;
+  if (update.applyPending()) {
+    console.log('已换上新版本，准备重启');
+    if (waitPid) await waitProcessExit(waitPid, 15000);
+    const child = spawn(process.execPath, [], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', (err) => console.error('重启新版本失败：' + err.message));
+    child.unref();
+    setTimeout(() => process.exit(0), 200);
+    return;
+  }
+
   let chosen;
   try {
     chosen = await listenWithFallback(server);

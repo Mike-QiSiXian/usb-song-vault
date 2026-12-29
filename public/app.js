@@ -102,6 +102,20 @@ const el = {
   statSize: $('#statSize'),
   libBadge: $('#libBadge'),
   btnOpenFolder: $('#btnOpenFolder'),
+  btnUpdate: $('#btnUpdate'),
+  updateDot: $('#updateDot'),
+  updateMask: $('#updateMask'),
+  btnUpdateClose: $('#btnUpdateClose'),
+  btnUpdateLater: $('#btnUpdateLater'),
+  btnUpdatePage: $('#btnUpdatePage'),
+  btnUpdateApply: $('#btnUpdateApply'),
+  verCurrent: $('#verCurrent'),
+  verLatest: $('#verLatest'),
+  updateHint: $('#updateHint'),
+  updateNotes: $('#updateNotes'),
+  updateProgress: $('#updateProgress'),
+  updateFill: $('#updateFill'),
+  updateText: $('#updateText'),
   btnTheme: $('#btnTheme'),
   iconSun: $('#iconSun'),
   iconMoon: $('#iconMoon'),
@@ -1643,6 +1657,146 @@ async function startSync() {
   }
 }
 
+/* ------------------------------ 检查更新 ------------------------------ */
+
+// updateInfo：最近一次检查结果；updateBusy：正在下载/替换，避免重复点击
+let updateInfo = null;
+let updateBusy = false;
+
+function openUpdateModal() {
+  el.updateMask.classList.remove('hidden');
+}
+
+function closeUpdateModal() {
+  el.updateMask.classList.add('hidden');
+}
+
+function setUpdateHint(text, isError) {
+  el.updateHint.textContent = text;
+  el.updateHint.classList.toggle('update-error', !!isError);
+}
+
+function resetUpdateProgress() {
+  el.updateProgress.classList.add('hidden');
+  el.updateFill.style.width = '0%';
+  el.updateText.textContent = '';
+}
+
+// 把检查结果渲染到弹窗：版本号、发布说明、按钮可用性
+function renderUpdateInfo(data) {
+  el.verCurrent.textContent = 'v' + data.current;
+  el.verLatest.textContent = data.latest ? 'v' + String(data.latest).replace(/^v/i, '') : '—';
+  el.updateNotes.classList.add('hidden');
+  el.updateNotes.textContent = '';
+  el.btnUpdatePage.classList.add('hidden');
+  el.btnUpdateApply.disabled = true;
+  el.updateDot.classList.toggle('hidden', !data.hasUpdate);
+
+  if (data.error) {
+    setUpdateHint(data.error, true);
+    return;
+  }
+  if (!data.hasUpdate) {
+    setUpdateHint('当前已是最新版本（v' + data.current + '）。');
+    return;
+  }
+  if (data.notes) {
+    el.updateNotes.textContent = data.notes;
+    el.updateNotes.classList.remove('hidden');
+  }
+  if (data.htmlUrl) el.btnUpdatePage.classList.remove('hidden');
+  if (data.mode === 'exe') {
+    setUpdateHint('发现新版本 v' + String(data.latest).replace(/^v/i, '') + '，点「立即更新」自动下载并重启程序。');
+    el.btnUpdateApply.disabled = false;
+  } else {
+    // 源码运行模式不能替换自己，只提示去拉代码或下 exe
+    setUpdateHint(
+      '发现新版本 v' + String(data.latest).replace(/^v/i, '') + '。当前是源码运行模式，请在项目目录执行 git pull 更新，或改用绿色版 exe。'
+    );
+  }
+}
+
+async function checkUpdate(options) {
+  const opts = options || {};
+  el.btnUpdate.classList.add('spin');
+  if (!opts.silent) {
+    setUpdateHint('正在从 GitHub 获取最新版本…');
+    el.btnUpdateApply.disabled = true;
+  }
+  try {
+    const data = await api('/api/update/check' + (opts.force ? '?force=1' : ''));
+    updateInfo = data;
+    renderUpdateInfo(data);
+    if (opts.silent && data.hasUpdate) {
+      toast('发现新版本 v' + String(data.latest).replace(/^v/i, '') + '，点顶栏的更新按钮可升级');
+    }
+  } catch (err) {
+    if (!opts.silent) setUpdateHint('检查更新失败：' + err.message, true);
+  } finally {
+    el.btnUpdate.classList.remove('spin');
+  }
+}
+
+// 轮询下载进度，直到下完或出错
+function watchUpdateDownload() {
+  return new Promise((resolve, reject) => {
+    const timer = setInterval(async () => {
+      try {
+        const st = await api('/api/update/status');
+        if (st.total) {
+          const pct = Math.min(100, Math.round((st.received / st.total) * 100));
+          el.updateFill.style.width = pct + '%';
+          el.updateText.textContent =
+            '已下载 ' + fmtSize(st.received) + ' / ' + fmtSize(st.total) + '（' + pct + '%）';
+        } else {
+          el.updateText.textContent = '已下载 ' + fmtSize(st.received);
+        }
+        if (st.stage === 'downloaded') {
+          clearInterval(timer);
+          el.updateFill.style.width = '100%';
+          el.updateText.textContent = '更新包已就绪（' + fmtSize(st.received) + '）';
+          resolve();
+        } else if (st.stage === 'error') {
+          clearInterval(timer);
+          reject(new Error(st.error || '下载更新包失败'));
+        }
+      } catch (err) {
+        clearInterval(timer);
+        reject(err);
+      }
+    }, 400);
+  });
+}
+
+async function startUpdate() {
+  if (updateBusy) return;
+  if (!updateInfo || !updateInfo.hasUpdate) {
+    toast('当前已是最新版本', true);
+    return;
+  }
+  updateBusy = true;
+  el.btnUpdateApply.disabled = true;
+  el.btnUpdateApply.textContent = '更新中…';
+  el.updateProgress.classList.remove('hidden');
+  try {
+    setUpdateHint('正在下载更新包，请保持网络畅通…');
+    await api('/api/update/download', { method: 'POST' });
+    await watchUpdateDownload();
+    setUpdateHint('下载完成，正在替换程序并重启…');
+    await api('/api/update/apply', { method: 'POST' });
+    setUpdateHint('更新已生效，程序正在重启，稍后会以新版本自动打开窗口。本页可以直接关闭。');
+    el.updateText.textContent = '';
+    el.btnUpdateApply.textContent = '已更新';
+    el.updateDot.classList.add('hidden');
+  } catch (err) {
+    setUpdateHint(err.message, true);
+    el.btnUpdateApply.disabled = false;
+    el.btnUpdateApply.textContent = '立即更新';
+  } finally {
+    updateBusy = false;
+  }
+}
+
 /* ------------------------------ 事件绑定 ------------------------------ */
 
 el.searchForm.addEventListener('submit', doSearch);
@@ -1774,6 +1928,23 @@ el.btnOpenFolder.addEventListener('click', async () => {
   } catch (err) {
     toast('打开目录失败：' + err.message, true);
   }
+});
+
+el.btnUpdate.addEventListener('click', () => {
+  openUpdateModal();
+  resetUpdateProgress();
+  el.btnUpdateApply.textContent = '立即更新';
+  checkUpdate({ force: true });
+});
+el.btnUpdateClose.addEventListener('click', closeUpdateModal);
+el.btnUpdateLater.addEventListener('click', closeUpdateModal);
+el.btnUpdateApply.addEventListener('click', startUpdate);
+el.btnUpdatePage.addEventListener('click', () => {
+  const url = (updateInfo && (updateInfo.htmlUrl || updateInfo.releasePage)) || '';
+  if (url) window.open(url, '_blank', 'noopener');
+});
+el.updateMask.addEventListener('click', (event) => {
+  if (event.target === el.updateMask) closeUpdateModal();
 });
 
 document.querySelectorAll('.tab').forEach((tab) => {
@@ -2023,6 +2194,8 @@ updatePlayIcon();
 renderQueue();
 loadLibrary();
 loadSavedPlaylists();
+// 启动后静默检查一次更新：有新版本就给顶栏按钮点亮小红点并提示一句
+setTimeout(() => checkUpdate({ silent: true }), 1500);
 
 // 与后台服务的心跳：窗口关闭时通知服务自动退出，刷新/重开会自动取消退出
 (function bindClientLifecycle() {

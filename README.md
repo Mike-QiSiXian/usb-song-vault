@@ -26,6 +26,7 @@
 - **手动拷入自动识别**：启动时和「刷新」按钮都会扫描 `library/` 目录，把不是本工具下载的文件补登记进曲库（优先读 ID3 的标题/歌手/专辑/内嵌封面，读不到则按「歌手 - 歌名」文件名推断），并顺带清理文件已删除的失效记录
 - **名称与标签规范化**：文件名统一为「歌手 - 歌名」，MP3 写入 ID3v2.3 的标题/歌手/专辑/封面（车机可直接显示）
 - **一键同步 U 盘**：自动识别可移动磁盘，显示剩余空间，后台复制并实时显示进度；增量同步——U 盘上已有同名且大小一致的歌曲直接跳过，只拷新增或改动的，空间校验也只按待拷贝部分算
+- **检查更新 / 自动更新**：顶栏更新按钮一键比对 GitHub 上的最新版本（启动后也会静默查一次，有新版本时按钮亮红点）；发现新版本后点「立即更新」就会下载新 exe、自动替换并重启，不用再手动拷文件。更新只换 exe，同目录的 `library/`、`data/` 原样保留
 
 ## 快速开始
 
@@ -71,6 +72,22 @@
 - exe 的 PE 子系统被改成 GUI（`build/patch-subsystem.js`），双击不弹控制台；日志改写到 `data/exe.log`
 - 启动后自动打开 Edge/Chrome 应用模式窗口（最大化）；重复双击时新进程只把窗口叫出来就退出
 - exe 总是以客户端模式运行：窗口全部关闭 15 秒后自动退出
+- 顶栏的更新按钮会去 `https://api.github.com/repos/Mike-QiSiXian/usb-song-vault/releases/latest` 取最新版本；「立即更新」下载新 exe 到 `data/update/`，写下替换标记后重启一个自身副本，由它在启动阶段完成「旧 exe 改名成 `.old` → 新 exe 就位 → 拉起新版」。运行中的 exe 不能被覆盖但可以改名，所以中途被打断也不会坏：下次打开程序会自动把更新装完（`data/update/pending.json` 留着的就是待装的更新）
+
+### 给其它电脑更新版本
+
+绿色版程序会自己检查安装新版本。要发布新版本，改完代码后：
+
+```bash
+# 1) 改 package.json 里的 version（exe 里的版本号就是打包时从这里注入的）
+# 2) 重新打包
+npm run build:exe
+# 3) 以 ASCII 文件名上传：GitHub 的 release 资产名会把中文吃掉，务必先改个英文名
+cp dist/U盘歌库.exe dist/usb-song-vault.exe
+gh release create v1.1.1 dist/usb-song-vault.exe --title "U盘歌库 v1.1.1" --notes-file 发布说明.md
+```
+
+其它电脑上的程序启动时（或点更新按钮）就能看到新版本；`tag` 必须比程序内版本号大才会被识别为更新。
 
 ### 命令行方式（调试用）
 
@@ -104,6 +121,8 @@ node server.js
 usb-song-vault/
 ├── server.js                 HTTP 服务与接口
 ├── lib/
+│   ├── version.js            版本号（源码读 package.json，打包时注入常量）与仓库地址
+│   ├── update.js             检查更新、下载更新包、替换 exe 并重启
 │   ├── netease.js            网易云检索（cloudsearch）与可下载性校验
 │   ├── audius.js             Audius 检索、详情与流媒体可播放性校验
 │   ├── ccmixter.js           ccMixter（CC 授权音乐）标签检索与 mp3 直链
@@ -143,6 +162,10 @@ usb-song-vault/
 | POST | `/api/sync` | 开始同步，body `{ drive, folder }` |
 | GET | `/api/sync/:jobId` | 查询同步进度 |
 | POST | `/api/open-folder` | 在资源管理器中打开曲库目录 |
+| GET | `/api/update/check?force=1` | 检查 GitHub 最新 release，返回当前/最新版本、是否有更新、发布说明与更新包信息 |
+| POST | `/api/update/download` | 后台下载更新包（进度用 `/api/update/status` 轮询） |
+| GET | `/api/update/status` | 下载/替换状态：`idle` / `downloading` / `downloaded` / `pending` / `applied` / `error` |
+| POST | `/api/update/apply` | 立即更新：写下替换标记并重启自身完成替换（仅绿色版 exe） |
 
 ## 实现说明
 
@@ -155,6 +178,9 @@ usb-song-vault/
 - **封面处理**：网易云图片 CDN 加 `?param=400y400` 取缩略图，避免把数 MB 原图嵌入音频
 - **静态资源缓存**：页面/脚本/样式返回 `no-store`，避免改了前端仍看到旧界面；音频与图片可缓存
 - **窗口与生命周期绑定**：客户端模式下（`node server.js --client`）页面会登记 `cid` 并每 5 秒心跳，关闭窗口时用 `sendBeacon` 通知；服务在窗口全部关闭后延迟 15 秒退出，重新打开则取消。正在同步 U 盘时会等任务结束再退出
+- **版本号单一来源**：只写在 `package.json`，打包时由 `build/build-sea.js` 注入成 exe 内的常量（exe 里没有 package.json，`lib/version.js` 用 `typeof __APP_VERSION` 兼容源码运行与打包运行）
+- **自替换**：Windows 下运行中的 exe 不能覆盖但能改名，所以更新不依赖常驻的辅助进程——「立即更新」只写 `data/update/pending.json` 标记并重启一个自身副本，由该副本在启动阶段把旧 exe 改名成 `.old`、把新 exe 挪到原位置，再拉起新版；下载中断或替换失败都保留现场，下次打开继续
+- **更新检查缓存**：同一结果缓存 10 分钟，避免反复点按钮耗尽 GitHub 匿名调用额度（60 次/小时）
 
 ## 已知限制
 
@@ -165,6 +191,7 @@ usb-song-vault/
 - ID3 标签仅写入 MP3；M4A 只做文件名规范化，不做标签写入
 - 同步为整库复制，不做增量比对；目标盘同文件名会被覆盖
 - 依赖第三方公开接口，接口调整或反爬策略变化可能导致检索失效
+- 检查更新需要能访问 `api.github.com`（国内网络有时要代理），仓库也必须是公开的；自动替换只对绿色版 exe 生效，源码运行只会提示有新版本
 - 曲库、缓存与整理功能均为本机单用户使用，未做多用户隔离与鉴权（默认仅监听 `127.0.0.1`）
 
 ## 免责声明

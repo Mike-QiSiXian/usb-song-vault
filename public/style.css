@@ -592,6 +592,24 @@ body {
 .icon-btn.small { width: 30px; height: 30px; }
 .icon-btn.small svg { width: 17px; height: 17px; }
 
+/* 检查更新：发现新版本时按钮右上角点一个小圆点 */
+.update-btn { position: relative; }
+.update-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--card);
+}
+.update-btn.spin svg { animation: update-spin 1s linear infinite; }
+@keyframes update-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 /* 播放模式切换（线性图标，用描边而非填充） */
 .mode-btn { width: 32px; height: 32px; }
 .mode-btn svg {
@@ -1182,6 +1200,36 @@ html[data-layout="stage"] .lyric-line.active { font-size: 18px; }
   gap: 10px;
   margin-top: 4px;
 }
+
+/* 检查更新弹窗 */
+.update-versions { display: flex; gap: 10px; margin-bottom: 12px; }
+.update-ver {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.update-ver span { font-size: 12px; color: var(--text-dim); }
+.update-ver b { font-size: 15px; }
+.update-notes {
+  max-height: 190px;
+  overflow: auto;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.modal-hint.update-error { color: var(--danger); }
 
 .sync-progress { margin-bottom: 14px; }
 .sync-text {

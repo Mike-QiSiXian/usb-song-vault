@@ -72,7 +72,10 @@ function main() {
   fs.mkdirSync(DIST, { recursive: true });
 
   // 版本号只有 package.json 一个来源，exe 里没有 package.json，这里注入成常量给 lib/version.js 读
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  // （容忍 BOM：用 Windows 工具改写 package.json 时经常带着它）
+  const pkg = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8').replace(/^\uFEFF/, '')
+  );
 
   let bundle = "'use strict';\n// 由 build/build-sea.js 自动生成，请勿手工修改\n";
   bundle += 'const __APP_VERSION = ' + JSON.stringify(String(pkg.version || '0.0.0')) + ';\n';

@@ -1829,6 +1829,54 @@ function watchUpdateDownload() {
   });
 }
 
+// 更新后：新进程一启动，本页直接刷新成新版本，不再另开窗口；
+// 万一新实例换了端口，就扫一遍端口找过去
+async function awaitRestarted(fromVersion) {
+  const startedAt = Date.now();
+  const deadline = startedAt + 120000;
+  let nextScanAt = startedAt + 3000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    try {
+      const res = await fetch('/api/health?t=' + Date.now(), { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data && data.version && data.version !== fromVersion) {
+          location.reload();
+          return;
+        }
+      }
+    } catch (err) {
+      /* 服务还没起来，继续等 */
+    }
+    if (Date.now() >= nextScanAt) {
+      nextScanAt = Date.now() + 4000;
+      const port = await findRestartPort(fromVersion);
+      if (port) {
+        location.replace('http://127.0.0.1:' + port + '/');
+        return;
+      }
+    }
+  }
+}
+
+async function findRestartPort(fromVersion) {
+  for (let port = 5178; port <= 5197; port += 1) {
+    if (String(port) === location.port) continue;
+    try {
+      const res = await fetch('http://127.0.0.1:' + port + '/api/health', { cache: 'no-store' });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data && data.app === 'usb-song-vault' && data.version && data.version !== fromVersion) {
+        return port;
+      }
+    } catch (err) {
+      /* 端口没开 */
+    }
+  }
+  return 0;
+}
+
 async function startUpdate() {
   if (updateBusy) return;
   if (!updateInfo || !updateInfo.hasUpdate) {
@@ -1845,12 +1893,12 @@ async function startUpdate() {
     await watchUpdateDownload();
     setUpdateHint('下载完成，正在替换程序并重启…');
     await api('/api/update/apply', { method: 'POST' });
-    setUpdateHint(
-      '更新已生效，程序正在重启并会打开一个新窗口。旧窗口不会自动关闭，请手动关掉它，之后都用新打开的那个窗口。'
-    );
+    const fromVersion = (updateInfo && updateInfo.current) || '';
+    setUpdateHint('更新已生效，正在等待新版本启动，本页会自动刷新，请稍等（不用手动关窗口）…');
     el.updateText.textContent = '';
     el.btnUpdateApply.textContent = '已更新';
     el.updateDot.classList.add('hidden');
+    awaitRestarted(fromVersion);
   } catch (err) {
     setUpdateHint(err.message, true);
     el.btnUpdateApply.disabled = false;

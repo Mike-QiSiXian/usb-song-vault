@@ -127,13 +127,19 @@ setInterval(() => {
   process.exit(0);
 }, 2000).unref();
 
-function sendJson(res, status, data) {
+function sendJson(res, status, data, extraHeaders) {
   const body = JSON.stringify(data);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store',
-  });
+  res.writeHead(
+    status,
+    Object.assign(
+      {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'no-store',
+      },
+      extraHeaders || {}
+    )
+  );
   res.end(body);
 }
 
@@ -732,13 +738,19 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/health') {
-      return sendJson(res, 200, {
-        app: APP_ID,
-        version: update.currentVersion(),
-        port: runtimePort,
-        ok: true,
-        library: library.stats(),
-      });
+      // 允许跨端口读取：更新后新实例若换了端口，旧页面靠它找到新版本并跳过去
+      return sendJson(
+        res,
+        200,
+        {
+          app: APP_ID,
+          version: update.currentVersion(),
+          port: runtimePort,
+          ok: true,
+          library: library.stats(),
+        },
+        { 'Access-Control-Allow-Origin': '*' }
+      );
     }
 
     // ---- 检查更新 / 自动更新 ----
@@ -1080,6 +1092,74 @@ function findBrowserExe() {
   return null;
 }
 
+// 关掉更新前残留的旧窗口：旧版本的页面不会自己刷新，会一直停在已经退出的服务上。
+// 只杀主窗口标题含「U盘歌库」的浏览器进程——程序用的是独立 profile，不会误伤用户自己的浏览器
+function closeStaleWindows() {
+  return new Promise((resolve) => {
+    const script =
+      'Get-Process msedge,chrome,brave,firefox,360se,360chrome -ErrorAction SilentlyContinue | ' +
+      "Where-Object { $_.MainWindowTitle -like '*U盘歌库*' } | " +
+      'ForEach-Object { try { $_.Kill() } catch {} }';
+    let child;
+    try {
+      child = spawn(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script],
+        { stdio: 'ignore', windowsHide: true }
+      );
+    } catch (err) {
+      console.error('关闭旧窗口失败：' + err.message);
+      return resolve();
+    }
+    // 等它跑完再开新窗口，避免刚开出来的窗口被误当成旧窗口关掉
+    const timer = setTimeout(resolve, 6000);
+    child.on('error', (err) => {
+      console.error('关闭旧窗口失败：' + err.message);
+      clearTimeout(timer);
+      resolve();
+    });
+    child.on('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+// 这次启动是不是由自动更新触发的：exe 旁边刚出现 .old 备份，且这份 .old 还没被处理过
+function justUpdated() {
+  if (!IS_SEA) return false;
+  try {
+    const backup = process.execPath + '.old';
+    if (!fs.existsSync(backup)) return false;
+    const stamp = fs.statSync(backup).mtimeMs;
+    const seenFile = path.join(ROOT, 'data', 'update', 'window-seen.json');
+    if (readJson(seenFile, 0) === stamp) return false;
+    if (Date.now() - stamp > 10 * 60 * 1000) return false;
+    ensureDir(path.dirname(seenFile));
+    writeJsonAtomic(seenFile, stamp);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+// 等旧窗口刷新并重新登记（新版本页面更新后会自己 reload，就不需要再开窗口了）
+function waitForClient(ms) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (clientSessions.size > 0) {
+        clearInterval(timer);
+        resolve(true);
+      } else if (Date.now() - started >= ms) {
+        clearInterval(timer);
+        resolve(false);
+      }
+    }, 200);
+    if (timer.unref) timer.unref();
+  });
+}
+
 function openClientWindow(port) {
   const target = 'http://' + HOST + ':' + (port || runtimePort);
   const browser = findBrowserExe();
@@ -1274,5 +1354,22 @@ function waitProcessExit(pid, timeoutMs) {
   console.log('');
 
   // 绿色版 exe 双击、或启动脚本带 --client：把应用窗口带出来
-  if (CLIENT_MODE) openClientWindow(runtimePort);
+  if (CLIENT_MODE) {
+    if (justUpdated()) {
+      // 刚被自动更新过：优先让原窗口自己刷新成新版本（新版本页面会主动 reload），
+      // 等不到再接续——关掉停在旧服务上的窗口，开一个新的
+      console.log('检测到刚完成自动更新，等待旧窗口接续…');
+      waitForClient(5000).then(async (reused) => {
+        if (reused) {
+          console.log('旧窗口已刷新到新版本，不再另开窗口');
+          return;
+        }
+        console.log('没有窗口接续，关闭旧窗口并打开新窗口');
+        await closeStaleWindows();
+        openClientWindow(runtimePort);
+      });
+    } else {
+      openClientWindow(runtimePort);
+    }
+  }
 })();

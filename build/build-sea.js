@@ -22,6 +22,7 @@ const MODULES = [
   'lib/library.js',
   'lib/lyrics.js',
   'lib/playlist.js',
+  'lib/playlist-store.js',
   'lib/drives.js',
   'lib/sync.js',
   'server.js',

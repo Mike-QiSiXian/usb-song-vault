@@ -1032,6 +1032,45 @@ html[data-layout="stage"] .lyric-line.active { font-size: 18px; }
   max-height: 88vh;
 }
 
+.playlist-import {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.playlist-import input {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 14px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  outline: none;
+  transition: 0.18s;
+}
+.playlist-import input:focus {
+  border-color: rgba(53, 224, 176, 0.55);
+  box-shadow: 0 0 0 3px rgba(53, 224, 176, 0.10);
+}
+.playlist-import input::placeholder { color: var(--placeholder); }
+.playlist-import .primary-btn { padding: 11px 18px; white-space: nowrap; flex-shrink: 0; }
+
+/* 同步结果提示（新增 / 移出了哪些曲目） */
+.playlist-sync-note {
+  margin-top: 10px;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--accent);
+  background: rgba(53, 224, 176, 0.10);
+  border-radius: 10px;
+}
+
+/* 我的歌单列表行 */
+.pl-card { grid-template-columns: 52px minmax(0, 1fr) auto; }
+.pl-card .row-actions { gap: 6px; }
+
 .playlist-info {
   display: flex;
   align-items: center;

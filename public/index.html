@@ -46,6 +46,7 @@
 
     <nav class="tabs">
       <button class="tab active" data-view="search">在线检索</button>
+      <button class="tab" data-view="playlists">我的歌单 <span class="tab-badge" id="plBadge">0</span></button>
       <button class="tab" data-view="library">我的曲库 <span class="tab-badge" id="libBadge">0</span></button>
     </nav>
 
@@ -76,6 +77,19 @@
         <div class="more-wrap hidden" id="searchMoreWrap">
           <button class="ghost-btn" id="btnLoadMore">加载更多</button>
         </div>
+      </section>
+
+      <!-- 我的歌单视图 -->
+      <section class="view" id="view-playlists">
+        <div class="searchbar">
+          <input id="plSearchInput" type="text" placeholder="在我的歌单中搜索（歌单名 / 创建者）" autocomplete="off" />
+          <button class="ghost-btn" id="btnPlRefresh">刷新</button>
+          <button class="primary-btn" id="btnPlImport">导入歌单</button>
+        </div>
+        <div class="hint-line">
+          导入的网易云歌单会保存在本程序里，点「同步」才去比对远端，确认后再按需下载未入库的曲目，不会自动整单下载。
+        </div>
+        <div class="list" id="plList"></div>
       </section>
 
       <!-- 曲库视图 -->
@@ -210,29 +224,30 @@
     </div>
   </div>
 
-  <!-- 歌单导入 -->
+  <!-- 歌单：导入 / 查看 / 同步 -->
   <div class="modal-mask hidden" id="playlistMask">
     <div class="modal modal-wide">
       <div class="modal-head">
-        <h2>导入网易云歌单</h2>
+        <h2 id="playlistTitle">导入网易云歌单</h2>
         <button class="icon-btn small" id="btnPlaylistClose" title="关闭">✕</button>
       </div>
-      <div class="field">
-        <label for="playlistUrl">歌单链接或 ID</label>
-        <input id="playlistUrl" type="text" placeholder="https://music.163.com/#/playlist?id=3778678" autocomplete="off" />
+      <div class="playlist-import">
+        <input id="playlistUrl" type="text" placeholder="粘贴网易云歌单链接或数字 ID，例如 3778678" autocomplete="off" />
+        <button class="primary-btn" id="btnPlaylistImport">导入</button>
       </div>
       <div class="modal-hint" id="playlistHint">
-        支持公开歌单的分享链接或数字 ID；私有歌单需要登录态，无法读取。解析后可整单下载到本地曲库，其中没有免费音频的曲目会被跳过。
+        支持公开歌单的分享链接或数字 ID；私有歌单需要登录态，无法读取。导入后会保存在「我的歌单」，随时可以和远端比对更新。
       </div>
+      <div class="playlist-sync-note hidden" id="playlistSyncNote"></div>
       <div class="playlist-info hidden" id="playlistInfo"></div>
       <div class="playlist-tracks" id="playlistTracks"></div>
       <div class="sync-progress hidden" id="playlistProgress">
         <div class="progress"><div class="progress-fill" id="playlistFill" style="width:0%"></div></div>
         <div class="sync-text" id="playlistText"></div>
       </div>
-      <div class="modal-actions">
-        <button class="ghost-btn" id="btnPlaylistParse">解析歌单</button>
-        <button class="primary-btn" id="btnPlaylistStart" disabled>全部下载</button>
+      <div class="modal-actions hidden" id="playlistActions">
+        <button class="ghost-btn" id="btnPlaylistSync">与远端同步</button>
+        <button class="primary-btn" id="btnPlaylistStart" disabled>下载未入库</button>
       </div>
     </div>
   </div>

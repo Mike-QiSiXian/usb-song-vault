@@ -13,6 +13,7 @@ const audius = require('./lib/audius');
 const ccmixter = require('./lib/ccmixter');
 const library = require('./lib/library');
 const playlist = require('./lib/playlist');
+const playlistStore = require('./lib/playlist-store');
 const lyrics = require('./lib/lyrics');
 const drives = require('./lib/drives');
 const sync = require('./lib/sync');
@@ -538,6 +539,57 @@ function startImportJob(tracks, playlistName) {
   return job;
 }
 
+// 歌单曲目与曲库比对：uid 优先，其次按「歌名 + 歌手」兜底；曲库只读一次，避免几百首逐条读索引
+function markPlaylistDownloaded(tracks) {
+  const saved = library.list();
+  const byUid = new Map();
+  saved.forEach((t) => {
+    if (t.uid) byUid.set(t.uid, t);
+  });
+  return tracks.map((t) => {
+    const hit = byUid.get(t.uid) || saved.find((lib) => library.sameSong(lib, t)) || null;
+    return Object.assign({}, t, { downloaded: !!hit, libraryId: hit ? hit.id : null });
+  });
+}
+
+// 歌单列表用的统计：共几首、其中已入库几首
+function playlistSummary(record) {
+  const tracks = record.tracks || [];
+  const downloaded = markPlaylistDownloaded(tracks).filter((t) => t.downloaded).length;
+  return {
+    id: record.id,
+    source: record.source || 'netease',
+    name: record.name,
+    cover: record.cover || '',
+    creator: record.creator || '',
+    trackCount: tracks.length,
+    downloaded,
+    truncated: !!record.truncated,
+    addedAt: record.addedAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+function briefTrack(t) {
+  return { uid: t.uid, title: t.title, artist: t.artist };
+}
+
+function jobPayload(job) {
+  return {
+    id: job.id,
+    playlist: job.playlist,
+    total: job.total,
+    done: job.done,
+    ok: job.ok,
+    duplicate: job.duplicate,
+    failed: job.failed,
+    current: job.current,
+    errors: job.errors,
+    finished: job.finished,
+    error: job.error,
+  };
+}
+
 /* ------------------------------ 文件/流 ------------------------------ */
 
 function serveFile(req, res, filePath, contentType, cacheControl) {
@@ -688,55 +740,87 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (pathname === '/api/playlist' && req.method === 'POST') {
+    if (pathname === '/api/playlists' && req.method === 'GET') {
+      return sendJson(res, 200, { playlists: playlistStore.list().map(playlistSummary) });
+    }
+
+    // 导入歌单：解析链接 -> 读取远端 -> 快照存进「我的歌单」。已存过则更新快照
+    if (pathname === '/api/playlists' && req.method === 'POST') {
       const body = await readBody(req);
       const id = playlist.parsePlaylistId(body.url);
       if (!id) return sendJson(res, 400, { error: '没识别出歌单 ID，请粘贴网易云歌单链接或数字 ID' });
+      const existed = !!playlistStore.findById(id);
       const data = await playlist.fetchPlaylist(id);
       if (!data.tracks.length) return sendJson(res, 400, { error: '该歌单里没有可读取的曲目' });
+      const record = playlistStore.save(data);
       return sendJson(res, 200, {
-        playlist: {
-          id: data.id,
-          name: data.name,
-          cover: data.cover,
-          creator: data.creator,
-          trackCount: data.trackCount,
-          truncated: data.truncated,
-        },
-        tracks: markDownloaded(data.tracks),
+        existed,
+        playlist: playlistSummary(record),
+        tracks: markPlaylistDownloaded(record.tracks),
       });
     }
 
-    if (pathname === '/api/playlist/download' && req.method === 'POST') {
-      const body = await readBody(req);
-      const id = playlist.parsePlaylistId(body.url);
-      if (!id) return sendJson(res, 400, { error: '没识别出歌单 ID' });
-      const data = await playlist.fetchPlaylist(id);
-      const wanted =
-        Array.isArray(body.uids) && body.uids.length
-          ? data.tracks.filter((t) => body.uids.includes(t.uid))
-          : data.tracks;
-      if (!wanted.length) return sendJson(res, 400, { error: '没有可下载的曲目' });
-      const job = startImportJob(wanted, data.name);
-      return sendJson(res, 200, { jobId: job.id, total: job.total, playlist: data.name });
-    }
-
-    if (pathname.startsWith('/api/playlist/job/') && req.method === 'GET') {
+    if (pathname.startsWith('/api/playlists/job/') && req.method === 'GET') {
       const job = importJobs.get(pathname.split('/').pop());
       if (!job) return sendJson(res, 404, { error: '任务不存在或已过期' });
-      return sendJson(res, 200, {
-        id: job.id,
-        playlist: job.playlist,
-        total: job.total,
-        done: job.done,
-        ok: job.ok,
-        duplicate: job.duplicate,
-        failed: job.failed,
-        current: job.current,
-        errors: job.errors,
-        finished: job.finished,
-        error: job.error,
-      });
+      return sendJson(res, 200, jobPayload(job));
+    }
+
+    const playlistRoute = pathname.match(/^\/api\/playlists\/([^/]+)(\/sync|\/download)?$/);
+    if (playlistRoute) {
+      const playlistId = decodeURIComponent(playlistRoute[1]);
+      const action = playlistRoute[2] || '';
+      const record = playlistStore.findById(playlistId);
+      if (!record) return sendJson(res, 404, { error: '这个歌单已不在「我的歌单」里' });
+
+      // 详情：只用本地快照，离线也能看
+      if (!action && req.method === 'GET') {
+        return sendJson(res, 200, {
+          playlist: playlistSummary(record),
+          tracks: markPlaylistDownloaded(record.tracks || []),
+        });
+      }
+
+      // 同步：重新读远端，和上次快照比对出新增 / 移出，只更新快照，不自动下载
+      if (action === '/sync' && req.method === 'POST') {
+        const data = await playlist.fetchPlaylist(record.id);
+        if (!data.tracks.length) {
+          return sendJson(res, 400, { error: '远端歌单已没有可读取的曲目，可能被删除或转为私有' });
+        }
+        const prev = record.tracks || [];
+        const prevUids = new Set(prev.map((t) => t.uid));
+        const nextUids = new Set(data.tracks.map((t) => t.uid));
+        const added = data.tracks.filter((t) => !prevUids.has(t.uid)).map(briefTrack);
+        const removed = prev.filter((t) => !nextUids.has(t.uid)).map(briefTrack);
+        const saved = playlistStore.save(data);
+        return sendJson(res, 200, {
+          playlist: playlistSummary(saved),
+          tracks: markPlaylistDownloaded(saved.tracks),
+          added,
+          removed,
+        });
+      }
+
+      // 按需下载：默认只下快照里还没入库的曲目，也可用 uids 指定
+      if (action === '/download' && req.method === 'POST') {
+        const body = await readBody(req);
+        const pending = markPlaylistDownloaded(record.tracks || []).filter((t) => !t.downloaded);
+        const wanted =
+          Array.isArray(body.uids) && body.uids.length
+            ? pending.filter((t) => body.uids.includes(t.uid))
+            : pending;
+        if (!wanted.length) return sendJson(res, 400, { error: '这个歌单的曲目都已经在曲库里了' });
+        const job = startImportJob(wanted, record.name);
+        return sendJson(res, 200, { jobId: job.id, total: job.total, playlist: record.name });
+      }
+
+      // 移除歌单记录：只从「我的歌单」里拿掉，已下载的歌曲仍留在曲库
+      if (!action && req.method === 'DELETE') {
+        const removed = playlistStore.remove(playlistId);
+        return sendJson(res, 200, { ok: true, removed: removed.name });
+      }
+
+      return sendJson(res, 405, { error: 'Method Not Allowed' });
     }
 
     if (pathname === '/api/library/scan' && req.method === 'POST') {

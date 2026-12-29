@@ -1093,13 +1093,28 @@ function findBrowserExe() {
 }
 
 // 关掉更新前残留的旧窗口：旧版本的页面不会自己刷新，会一直停在已经退出的服务上。
-// 只杀主窗口标题含「U盘歌库」的浏览器进程——程序用的是独立 profile，不会误伤用户自己的浏览器
+// 优先按上次登记的窗口进程号精确关闭；再按命令行里的 --app=http://127.0.0.1 兜底
+// （挂窗口的浏览器进程命令行里必然带这个地址，纯 ASCII，不受中文编码影响）
 function closeStaleWindows() {
   return new Promise((resolve) => {
-    const script =
-      'Get-Process msedge,chrome,brave,firefox,360se,360chrome -ErrorAction SilentlyContinue | ' +
-      "Where-Object { $_.MainWindowTitle -like '*U盘歌库*' } | " +
-      'ForEach-Object { try { $_.Kill() } catch {} }';
+    const parts = [];
+    const recorded = readJson(path.join(ROOT, 'data', 'window.json'), null);
+    if (recorded && recorded.pid) {
+      const pid = Number(recorded.pid) || 0;
+      // 只在这个进程号确实还是浏览器时关掉它，避免进程号被系统复用后误杀别的程序
+      parts.push(
+        '$p = Get-Process -Id ' + pid + ' -ErrorAction SilentlyContinue; ' +
+          "if ($p -and $p.ProcessName -match '^(msedge|chrome|brave|firefox|360se|360chrome)$') " +
+          '{ Stop-Process -Id ' + pid + ' -Force -ErrorAction SilentlyContinue };'
+      );
+    }
+    parts.push(
+      'Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ' +
+        "Where-Object { @('msedge.exe','chrome.exe','brave.exe','firefox.exe','360se.exe','360chrome.exe') -contains $_.Name " +
+        "-and $_.CommandLine -like '*--app=http://127.0.0.1*' } | " +
+        'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'
+    );
+    const script = parts.join(' ');
     let child;
     try {
       child = spawn(
@@ -1112,7 +1127,7 @@ function closeStaleWindows() {
       return resolve();
     }
     // 等它跑完再开新窗口，避免刚开出来的窗口被误当成旧窗口关掉
-    const timer = setTimeout(resolve, 6000);
+    const timer = setTimeout(resolve, 15000);
     child.on('error', (err) => {
       console.error('关闭旧窗口失败：' + err.message);
       clearTimeout(timer);
@@ -1125,18 +1140,21 @@ function closeStaleWindows() {
   });
 }
 
-// 这次启动是不是由自动更新触发的：exe 旁边刚出现 .old 备份，且这份 .old 还没被处理过
+// 这次启动是不是由自动更新触发的：exe 旁边有 .old 备份，且当前 exe 比备份新、又是最近才出现的。
+// 注意不能用 .old 的时间判断——重命名会把旧 exe 原来的文件时间带过来，可能是几分钟前甚至几天前
 function justUpdated() {
   if (!IS_SEA) return false;
   try {
     const backup = process.execPath + '.old';
     if (!fs.existsSync(backup)) return false;
-    const stamp = fs.statSync(backup).mtimeMs;
+    const exeTime = fs.statSync(process.execPath).mtimeMs;
+    const backupTime = fs.statSync(backup).mtimeMs;
+    if (exeTime <= backupTime) return false;
+    if (Date.now() - exeTime > 10 * 60 * 1000) return false;
     const seenFile = path.join(ROOT, 'data', 'update', 'window-seen.json');
-    if (readJson(seenFile, 0) === stamp) return false;
-    if (Date.now() - stamp > 10 * 60 * 1000) return false;
+    if (readJson(seenFile, 0) === exeTime) return false;
     ensureDir(path.dirname(seenFile));
-    writeJsonAtomic(seenFile, stamp);
+    writeJsonAtomic(seenFile, exeTime);
     return true;
   } catch (err) {
     return false;
@@ -1170,7 +1188,7 @@ function openClientWindow(port) {
     }
     const profileDir = path.join(ROOT, 'data', 'app-profile');
     ensureDir(profileDir);
-    spawn(
+    const child = spawn(
       browser,
       [
         '--app=' + target,
@@ -1180,7 +1198,16 @@ function openClientWindow(port) {
         '--no-default-browser-check',
       ],
       { detached: true, stdio: 'ignore' }
-    ).unref();
+    );
+    child.unref();
+    // 记下窗口所属的浏览器进程，下次更新时按进程号精确关闭旧窗口
+    if (child.pid) {
+      try {
+        writeJsonAtomic(path.join(ROOT, 'data', 'window.json'), { pid: child.pid, port: port || runtimePort, at: Date.now() });
+      } catch (err) {
+        /* 记录失败不影响打开窗口 */
+      }
+    }
     console.log('已打开客户端窗口: ' + target);
   } catch (err) {
     console.error('打开客户端窗口失败：' + err.message);

@@ -1845,7 +1845,9 @@ async function startUpdate() {
     await watchUpdateDownload();
     setUpdateHint('下载完成，正在替换程序并重启…');
     await api('/api/update/apply', { method: 'POST' });
-    setUpdateHint('更新已生效，程序正在重启，稍后会以新版本自动打开窗口。本页可以直接关闭。');
+    setUpdateHint(
+      '更新已生效，程序正在重启并会打开一个新窗口。旧窗口不会自动关闭，请手动关掉它，之后都用新打开的那个窗口。'
+    );
     el.updateText.textContent = '';
     el.btnUpdateApply.textContent = '已更新';
     el.updateDot.classList.add('hidden');

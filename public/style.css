@@ -561,6 +561,7 @@ body {
 
 .player-now { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .player-meta { min-width: 0; }
+.now-download { flex: none; margin-left: 4px; }
 .now-title {
   font-size: 14px;
   font-weight: 500;

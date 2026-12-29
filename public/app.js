@@ -123,6 +123,7 @@ const el = {
   nowTitle: $('#nowTitle'),
   nowArtist: $('#nowArtist'),
   nowBadge: $('#nowBadge'),
+  btnNowDownload: $('#btnNowDownload'),
   btnPlay: $('#btnPlay'),
   btnPrev: $('#btnPrev'),
   btnNext: $('#btnNext'),
@@ -245,6 +246,7 @@ async function loadLibrary() {
     renderStats(data.stats);
     renderLibrary();
     updateRowsSavedState();
+    updateNowDownload();
   } catch (err) {
     toast('读取本地曲库失败：' + err.message, true);
   }
@@ -472,6 +474,7 @@ async function downloadItem(uid, btn) {
     toast((data.duplicate ? '曲库中已存在：' : '已保存到本地：') + data.track.title);
     await loadLibrary();
     renderSearch();
+    if (state.current && state.current.uid === uid) updateNowDownload();
   } catch (err) {
     toast(err.message, true);
     btn.disabled = false;
@@ -1289,6 +1292,34 @@ function setNowPlaying(item) {
   el.nowCover.innerHTML = coverUrl
     ? '<img src="' + esc(coverUrl) + '" alt="" onerror="this.parentNode.innerHTML=\'<span>♪</span>\'" />'
     : '<span>♪</span>';
+  updateNowDownload();
+}
+
+// 正在播放的若还是线上曲目、且曲库里没有，就在播放器上给个「下载」按钮，方便快速入库
+function findSavedTrack(item) {
+  if (!item) return null;
+  if (item.kind === 'local') return state.library.find((t) => t.id === item.libraryId) || null;
+  return (
+    state.library.find((t) => t.uid === item.uid) ||
+    state.library.find((t) => t.title === item.title && t.artist === item.artist) ||
+    null
+  );
+}
+
+function updateNowDownload() {
+  const btn = el.btnNowDownload;
+  if (!btn) return;
+  const item = state.current;
+  if (!item || item.kind !== 'online' || findSavedTrack(item)) {
+    btn.classList.add('hidden');
+    return;
+  }
+  btn.classList.remove('hidden');
+  btn.disabled = false;
+  btn.textContent = '下载';
+  btn.title = item.preview
+    ? '这首只有 30 秒试听，下载下来的也是试听片段'
+    : '下载到本地曲库（' + item.title + '）';
 }
 
 function coverPathOf(track) {
@@ -1300,6 +1331,7 @@ function queueItemFromResult(result) {
   return {
     kind: 'online',
     uid: result.uid,
+    preview: !!result.preview,
     title: result.title,
     artist: result.artist,
     album: result.album || '',
@@ -1562,14 +1594,21 @@ function renderQueue(scrollToActive) {
 
   if (scrollToActive) {
     const activeRow = el.queueList.querySelector('.q-row.active');
-    if (activeRow) activeRow.scrollIntoView({ block: 'nearest' });
+    if (activeRow) activeRow.scrollIntoView({ block: 'center' });
   }
 }
 
 function toggleQueuePanel(show) {
   const willShow = typeof show === 'boolean' ? show : el.queuePanel.classList.contains('hidden');
   el.queuePanel.classList.toggle('hidden', !willShow);
-  if (willShow) renderQueue(true);
+  if (willShow) {
+    renderQueue(false);
+    // 面板刚从 display:none 变成可见，要等一帧才有布局，才能滚到正在播放的那一首
+    requestAnimationFrame(() => {
+      const activeRow = el.queueList.querySelector('.q-row.active');
+      if (activeRow) activeRow.scrollIntoView({ block: 'center' });
+    });
+  }
 }
 
 /* ------------------------------ 同步到 U 盘 / 规范化 ------------------------------ */
@@ -2091,6 +2130,33 @@ el.btnTheme.addEventListener('click', () => {
 
 el.btnQueue.addEventListener('click', () => toggleQueuePanel());
 el.btnQueueClose.addEventListener('click', () => toggleQueuePanel(false));
+
+// 播放器上的「下载」：把正在试听的线上曲目直接入库
+el.btnNowDownload.addEventListener('click', async () => {
+  const item = state.current;
+  if (!item || item.kind !== 'online') return;
+  const btn = el.btnNowDownload;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>下载中';
+  try {
+    const data = await api('/api/download', { method: 'POST', body: JSON.stringify({ uid: item.uid }) });
+    item.downloaded = true;
+    item.libraryId = data.track.id;
+    const row = state.results.find((r) => r.uid === item.uid);
+    if (row) {
+      row.downloaded = true;
+      row.libraryId = data.track.id;
+    }
+    renderStats(data.library);
+    toast((data.duplicate ? '曲库中已存在：' : '已保存到本地：') + data.track.title);
+    await loadLibrary();
+    renderSearch();
+  } catch (err) {
+    toast(err.message, true);
+    btn.disabled = false;
+    btn.textContent = '下载';
+  }
+});
 el.btnQueueClear.addEventListener('click', () => {
   if (!state.queue.length) return;
   state.queue = [];

@@ -818,7 +818,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, jobPayload(job));
     }
 
-    const playlistRoute = pathname.match(/^\/api\/playlists\/([^/]+)(\/sync|\/download|\/track)?$/);
+    const playlistRoute = pathname.match(/^\/api\/playlists\/([^/]+)(\/sync|\/download|\/track|\/availability)?$/);
     if (playlistRoute) {
       const playlistId = decodeURIComponent(playlistRoute[1]);
       const action = playlistRoute[2] || '';
@@ -874,6 +874,28 @@ const server = http.createServer(async (req, res) => {
           if (isNoAudioError(message)) playlistStore.updateTrack(record.id, track.uid, { playable: false });
         });
         return sendJson(res, 200, { jobId: job.id, total: job.total, skipped, playlist: record.name });
+      }
+
+      // 补全音源状态：旧版本保存的歌单没有 playable 字段，这里按需查一次网易云权限补上
+      if (action === '/availability' && req.method === 'POST') {
+        const unknown = (record.tracks || []).filter((t) => t.playable === null || t.playable === undefined);
+        if (!unknown.length) {
+          return sendJson(res, 200, {
+            updated: 0,
+            playable: 0,
+            blocked: 0,
+            tracks: markPlaylistDownloaded(record.tracks || []),
+          });
+        }
+        const privileges = await playlist.fetchAvailability(unknown.map((t) => t.id));
+        const stats = playlistStore.updatePlayable(record.id, privileges) || { playable: 0, blocked: 0 };
+        const fresh = playlistStore.findById(record.id) || record;
+        return sendJson(res, 200, {
+          updated: unknown.length,
+          playable: stats.playable,
+          blocked: stats.blocked,
+          tracks: markPlaylistDownloaded(fresh.tracks || []),
+        });
       }
 
       // 记录单首曲目的音源状态：下载/试听时发现没有音源，就存进歌单快照

@@ -20,6 +20,7 @@ const state = {
   playlist: null,
   playlistTracks: [],
   playlistJobTimer: null,
+  availDetecting: false,
   // 播放器样式：bar 底部条 / float 悬浮小窗 / stage 全屏唱片
   playerLayout: 'bar',
   // 歌词面板
@@ -771,8 +772,8 @@ function renderPlaylistDetail() {
   const downloaded = state.playlistTracks.filter((t) => t.downloaded).length;
   // 已知没有音源的（会员专享 / 已下架 / 无版权）：单独统计，不参与「下载全部未入库」
   const noSource = state.playlistTracks.filter((t) => !t.downloaded && t.playable === false).length;
-  // playable 字段是后加的：旧快照里没有这个字段，同步一次就能补上
-  const unknown = state.playlistTracks.filter((t) => t.playable === undefined).length;
+  // playable 字段是后加的：旧快照里没有（或为 null），打开歌单时自动补全一次
+  const unknown = state.playlistTracks.filter((t) => t.playable == null).length;
   const pending = total - downloaded - noSource;
   el.playlistTitle.textContent = info.name || '歌单';
   el.playlistInfo.classList.remove('hidden');
@@ -783,7 +784,7 @@ function renderPlaylistDetail() {
       (noSource ? ' · 无音源 ' + noSource + ' 首' : '') +
       (info.truncated ? '（单次最多读取 ' + total + ' 首）' : '')) + '</span>' +
     '<span>最近同步：' + esc(fmtAgo(info.updatedAt)) +
-      (unknown ? ' · 点「与远端同步」可补全音源状态' : '') + '</span></div>';
+      (unknown ? ' · 正在补全音源状态…' : '') + '</span></div>';
 
   const visible = playlistVisibleTracks();
   const order = new Map(state.playlistTracks.map((t, i) => [t.uid, i + 1]));
@@ -909,6 +910,34 @@ function applyPlaylistDetail(data, keepStatus) {
     el.playlistProgress.classList.add('hidden');
   }
   renderPlaylistDetail();
+  detectPlaylistAvailability();
+}
+
+// 旧版本保存的歌单没有音源信息：打开时自动补全一次，之后就能看到哪些曲目没有音源
+async function detectPlaylistAvailability() {
+  const info = state.playlist;
+  if (!info || state.availDetecting) return;
+  const unknown = state.playlistTracks.filter((t) => t.playable == null).length;
+  if (!unknown) return;
+  state.availDetecting = true;
+  el.playlistSyncNote.classList.remove('hidden');
+  el.playlistSyncNote.textContent = '正在补全音源状态（' + unknown + ' 首，首次可能稍慢）…';
+  try {
+    const data = await api('/api/playlists/' + encodeURIComponent(info.id) + '/availability', {
+      method: 'POST',
+    });
+    if (!state.playlist || state.playlist.id !== info.id) return;
+    state.playlistTracks = data.tracks || state.playlistTracks;
+    hidePlaylistNote();
+    renderPlaylistDetail();
+    toast(
+      '已补全音源状态：' + (data.updated || 0) + ' 首，其中 ' + (data.blocked || 0) + ' 首没有音源'
+    );
+  } catch (err) {
+    el.playlistSyncNote.textContent = '补全音源状态失败：' + err.message + '（可点「与远端同步」重试）';
+  } finally {
+    state.availDetecting = false;
+  }
 }
 
 // 导入即保存：快照进「我的歌单」，是否下载由用户再决定

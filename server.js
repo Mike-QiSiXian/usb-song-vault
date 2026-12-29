@@ -499,7 +499,8 @@ function pruneImportJobs() {
 }
 
 // 逐首下载歌单曲目：每首独立成败，失败记录原因后继续，避免整单中断
-function startImportJob(tracks, playlistName) {
+// onFail(track, message)：单首失败时的回调，用来把「没有音源」这类结果记进歌单快照
+function startImportJob(tracks, playlistName, onFail) {
   pruneImportJobs();
   const job = {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
@@ -527,6 +528,13 @@ function startImportJob(tracks, playlistName) {
       } catch (err) {
         job.failed += 1;
         if (job.errors.length < 20) job.errors.push(job.current + '：' + err.message);
+        if (onFail) {
+          try {
+            onFail(track, err.message || '');
+          } catch (hookErr) {
+            /* 记录失败原因不影响整单任务 */
+          }
+        }
       }
       job.done += 1;
       // 让出事件循环，保证进度接口能及时响应
@@ -573,6 +581,11 @@ function playlistSummary(record) {
 
 function briefTrack(t) {
   return { uid: t.uid, title: t.title, artist: t.artist };
+}
+
+// 下载失败的原因是「没有可用音频」时，把这首标成无音源存进歌单快照，下次打开就直接显示
+function isNoAudioError(message) {
+  return /无免费音频|没有可用音源|没有音源|已下架|需要会员|需会员/.test(String(message || ''));
 }
 
 function jobPayload(job) {
@@ -805,7 +818,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, jobPayload(job));
     }
 
-    const playlistRoute = pathname.match(/^\/api\/playlists\/([^/]+)(\/sync|\/download)?$/);
+    const playlistRoute = pathname.match(/^\/api\/playlists\/([^/]+)(\/sync|\/download|\/track)?$/);
     if (playlistRoute) {
       const playlistId = decodeURIComponent(playlistRoute[1]);
       const action = playlistRoute[2] || '';
@@ -840,17 +853,39 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // 按需下载：默认只下快照里还没入库的曲目，也可用 uids 指定
+      // 按需下载：默认只下快照里还没入库的曲目，也可用 uids 指定；已知没有音源的直接跳过
       if (action === '/download' && req.method === 'POST') {
         const body = await readBody(req);
-        const pending = markPlaylistDownloaded(record.tracks || []).filter((t) => !t.downloaded);
+        const all = markPlaylistDownloaded(record.tracks || []);
+        const skipped = all.filter((t) => !t.downloaded && t.playable === false).length;
+        const pending = all.filter((t) => !t.downloaded && t.playable !== false);
         const wanted =
           Array.isArray(body.uids) && body.uids.length
             ? pending.filter((t) => body.uids.includes(t.uid))
             : pending;
-        if (!wanted.length) return sendJson(res, 400, { error: '这个歌单的曲目都已经在曲库里了' });
-        const job = startImportJob(wanted, record.name);
-        return sendJson(res, 200, { jobId: job.id, total: job.total, playlist: record.name });
+        if (!wanted.length) {
+          return sendJson(res, 400, {
+            error: skipped
+              ? '还没入库的 ' + skipped + ' 首都没有可用音源，已跳过'
+              : '这个歌单的曲目都已经在曲库里了',
+          });
+        }
+        const job = startImportJob(wanted, record.name, (track, message) => {
+          if (isNoAudioError(message)) playlistStore.updateTrack(record.id, track.uid, { playable: false });
+        });
+        return sendJson(res, 200, { jobId: job.id, total: job.total, skipped, playlist: record.name });
+      }
+
+      // 记录单首曲目的音源状态：下载/试听时发现没有音源，就存进歌单快照
+      if (action === '/track' && req.method === 'POST') {
+        const body = await readBody(req);
+        const uid = String(body.uid || '');
+        if (!uid) return sendJson(res, 400, { error: '缺少曲目标识' });
+        const patched = playlistStore.updateTrack(record.id, uid, {
+          playable: body.playable !== false,
+        });
+        if (!patched) return sendJson(res, 404, { error: '歌单里没有这首曲目' });
+        return sendJson(res, 200, { ok: true, uid });
       }
 
       // 移除歌单记录：只从「我的歌单」里拿掉，已下载的歌曲仍留在曲库

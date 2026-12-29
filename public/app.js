@@ -58,7 +58,6 @@ const el = {
   syncProgress: $('#syncProgress'),
   syncFill: $('#syncFill'),
   syncText: $('#syncText'),
-  btnPlaylist: $('#btnPlaylist'),
   playlistMask: $('#playlistMask'),
   playlistTitle: $('#playlistTitle'),
   btnPlaylistClose: $('#btnPlaylistClose'),
@@ -770,15 +769,21 @@ function renderPlaylistDetail() {
   }
   const total = state.playlistTracks.length;
   const downloaded = state.playlistTracks.filter((t) => t.downloaded).length;
-  const pending = total - downloaded;
+  // 已知没有音源的（会员专享 / 已下架 / 无版权）：单独统计，不参与「下载全部未入库」
+  const noSource = state.playlistTracks.filter((t) => !t.downloaded && t.playable === false).length;
+  // playable 字段是后加的：旧快照里没有这个字段，同步一次就能补上
+  const unknown = state.playlistTracks.filter((t) => t.playable === undefined).length;
+  const pending = total - downloaded - noSource;
   el.playlistTitle.textContent = info.name || '歌单';
   el.playlistInfo.classList.remove('hidden');
   el.playlistInfo.innerHTML =
     coverHtml(info.cover, 'cover-sm') +
     '<div class="playlist-meta"><strong>' + esc(info.name) + '</strong>' +
     '<span>' + esc((info.creator ? info.creator + ' · ' : '') + '共 ' + total + ' 首 · 已入库 ' + downloaded + ' 首' +
+      (noSource ? ' · 无音源 ' + noSource + ' 首' : '') +
       (info.truncated ? '（单次最多读取 ' + total + ' 首）' : '')) + '</span>' +
-    '<span>最近同步：' + esc(fmtAgo(info.updatedAt)) + '</span></div>';
+    '<span>最近同步：' + esc(fmtAgo(info.updatedAt)) +
+      (unknown ? ' · 点「与远端同步」可补全音源状态' : '') + '</span></div>';
 
   const visible = playlistVisibleTracks();
   const order = new Map(state.playlistTracks.map((t, i) => [t.uid, i + 1]));
@@ -791,17 +796,23 @@ function renderPlaylistDetail() {
       .map((t) => {
         const isCurrent = state.current && state.current.kind === 'online' && state.current.uid === t.uid;
         const playLabel = isCurrent && state.playing ? '暂停' : '试听';
+        // 网易云没有音源的曲目：不许试听、不给下载按钮，和检索页一样明确标出来
+        const noSource = t.playable === false && !t.downloaded;
+        const actions = t.downloaded
+          ? '<span class="badge badge-saved">已在曲库</span>'
+          : noSource
+            ? '<span class="badge badge-off" title="网易云没有可用音源：会员专享、已下架或无版权">无音源</span>'
+            : '<button class="mini-btn accent" data-act="download">下载</button>';
         return (
-          '<div class="playlist-row" data-uid="' + esc(t.uid) + '">' +
+          '<div class="playlist-row' + (noSource ? ' no-source' : '') + '" data-uid="' + esc(t.uid) + '">' +
           '<span class="pl-index">' + (order.get(t.uid) || '') + '</span>' +
           '<span class="pl-title" title="' + esc(t.title) + '">' + esc(t.title) + '</span>' +
           '<span class="pl-artist" title="' + esc(t.artist) + '">' + esc(t.artist) + '</span>' +
           '<span class="pl-dur">' + fmtDuration(t.durationMs) + '</span>' +
           '<span class="pl-actions">' +
-          '<button class="mini-btn" data-act="preview">' + playLabel + '</button>' +
-          (t.downloaded
-            ? '<span class="badge badge-saved">已在曲库</span>'
-            : '<button class="mini-btn accent" data-act="download">下载</button>') +
+          '<button class="mini-btn" data-act="preview"' +
+            (noSource ? ' disabled title="没有可用音源，无法试听"' : '') + '>' + playLabel + '</button>' +
+          actions +
           '</span>' +
           '</div>'
         );
@@ -813,7 +824,11 @@ function renderPlaylistDetail() {
   el.btnPlaylistSync.disabled = false;
   el.btnPlaylistSync.textContent = '与远端同步';
   el.btnPlaylistStart.disabled = pending === 0;
-  el.btnPlaylistStart.textContent = pending ? '下载全部未入库 ' + pending + ' 首' : '曲目均已入库';
+  el.btnPlaylistStart.textContent = pending
+    ? '下载全部未入库 ' + pending + ' 首' + (noSource ? '（跳过 ' + noSource + ' 首无音源）' : '')
+    : noSource
+      ? '未入库的曲目都没有音源'
+      : '曲目均已入库';
 }
 
 // 播放/暂停状态变化时只切换按钮文案，避免整表重绘
@@ -842,6 +857,15 @@ function playPlaylistTrack(uid) {
   startQueue(list.map(queueItemFromResult), index);
 }
 
+// 把「这首没有音源」记进歌单快照，下次打开列表还能看到标记
+function savePlaylistTrackState(uid, playable) {
+  if (!state.playlist) return;
+  api('/api/playlists/' + encodeURIComponent(state.playlist.id) + '/track', {
+    method: 'POST',
+    body: JSON.stringify({ uid, playable }),
+  }).catch(() => {});
+}
+
 // 单首按需下载：与检索结果页的下载行为一致，下完就标成「已在曲库」
 async function downloadPlaylistTrack(uid, btn) {
   const track = state.playlistTracks.find((t) => t.uid === uid);
@@ -858,9 +882,16 @@ async function downloadPlaylistTrack(uid, btn) {
     renderPlaylistDetail();
     await loadSavedPlaylists();
   } catch (err) {
+    // 会员专享 / 已下架这类「没有音源」的错误，直接把这行标成无音源，省得反复点
+    if (/无免费音频|没有音源|已下架|需会员|需要会员/.test(err.message || '')) {
+      track.playable = false;
+      renderPlaylistDetail();
+      savePlaylistTrackState(uid, false);
+    } else {
+      btn.disabled = false;
+      btn.textContent = '下载';
+    }
     toast(err.message, true);
-    btn.disabled = false;
-    btn.textContent = '下载';
   }
 }
 
@@ -994,7 +1025,8 @@ async function downloadPlaylistPending() {
       method: 'POST',
       body: JSON.stringify({}),
     });
-    el.playlistText.textContent = '开始下载 0/' + data.total;
+    el.playlistText.textContent =
+      '开始下载 0/' + data.total + (data.skipped ? '（跳过 ' + data.skipped + ' 首无音源）' : '');
     state.playlistJobTimer = setInterval(() => watchPlaylistJob(info.id, data.jobId), 700);
   } catch (err) {
     el.btnPlaylistStart.disabled = false;
@@ -1054,7 +1086,6 @@ function openImportModal() {
   openPlaylistModal();
 }
 
-el.btnPlaylist.addEventListener('click', openImportModal);
 el.btnPlImport.addEventListener('click', openImportModal);
 el.btnPlaylistClose.addEventListener('click', closePlaylistModal);
 el.playlistMask.addEventListener('click', (event) => {

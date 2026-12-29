@@ -1,6 +1,6 @@
 {
   "name": "usb-song-vault",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "U盘歌库：检索免费音频、下载到本地曲库，拷进车载U盘离线收听",
   "main": "server.js",

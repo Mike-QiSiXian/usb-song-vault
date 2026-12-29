@@ -12,6 +12,7 @@ const itunes = require('./lib/itunes');
 const audius = require('./lib/audius');
 const ccmixter = require('./lib/ccmixter');
 const library = require('./lib/library');
+const playlist = require('./lib/playlist');
 const lyrics = require('./lib/lyrics');
 const drives = require('./lib/drives');
 const sync = require('./lib/sync');
@@ -483,6 +484,60 @@ async function downloadTrack(uid) {
   return library.saveFromResponse(item, res);
 }
 
+/* ------------------------------ 歌单导入 ------------------------------ */
+
+const importJobs = new Map();
+const IMPORT_JOB_KEEP_MS = 30 * 60 * 1000;
+
+function pruneImportJobs() {
+  const now = Date.now();
+  importJobs.forEach((job, id) => {
+    if (job.finished && now - job.finishedAt > IMPORT_JOB_KEEP_MS) importJobs.delete(id);
+  });
+}
+
+// 逐首下载歌单曲目：每首独立成败，失败记录原因后继续，避免整单中断
+function startImportJob(tracks, playlistName) {
+  pruneImportJobs();
+  const job = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    playlist: playlistName,
+    total: tracks.length,
+    done: 0,
+    ok: 0,
+    duplicate: 0,
+    failed: 0,
+    current: '',
+    errors: [],
+    finished: false,
+    error: null,
+    startedAt: Date.now(),
+  };
+  importJobs.set(job.id, job);
+
+  (async () => {
+    for (const track of tracks) {
+      job.current = track.title + ' - ' + track.artist;
+      try {
+        const result = await downloadTrack(track.uid);
+        if (result.duplicate) job.duplicate += 1;
+        else job.ok += 1;
+      } catch (err) {
+        job.failed += 1;
+        if (job.errors.length < 20) job.errors.push(job.current + '：' + err.message);
+      }
+      job.done += 1;
+      // 让出事件循环，保证进度接口能及时响应
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    job.current = '';
+    job.finished = true;
+    job.finishedAt = Date.now();
+  })();
+
+  return job;
+}
+
 /* ------------------------------ 文件/流 ------------------------------ */
 
 function serveFile(req, res, filePath, contentType, cacheControl) {
@@ -630,6 +685,57 @@ const server = http.createServer(async (req, res) => {
         track: result.track,
         duplicate: result.duplicate,
         library: library.stats(),
+      });
+    }
+
+    if (pathname === '/api/playlist' && req.method === 'POST') {
+      const body = await readBody(req);
+      const id = playlist.parsePlaylistId(body.url);
+      if (!id) return sendJson(res, 400, { error: '没识别出歌单 ID，请粘贴网易云歌单链接或数字 ID' });
+      const data = await playlist.fetchPlaylist(id);
+      if (!data.tracks.length) return sendJson(res, 400, { error: '该歌单里没有可读取的曲目' });
+      return sendJson(res, 200, {
+        playlist: {
+          id: data.id,
+          name: data.name,
+          cover: data.cover,
+          creator: data.creator,
+          trackCount: data.trackCount,
+          truncated: data.truncated,
+        },
+        tracks: markDownloaded(data.tracks),
+      });
+    }
+
+    if (pathname === '/api/playlist/download' && req.method === 'POST') {
+      const body = await readBody(req);
+      const id = playlist.parsePlaylistId(body.url);
+      if (!id) return sendJson(res, 400, { error: '没识别出歌单 ID' });
+      const data = await playlist.fetchPlaylist(id);
+      const wanted =
+        Array.isArray(body.uids) && body.uids.length
+          ? data.tracks.filter((t) => body.uids.includes(t.uid))
+          : data.tracks;
+      if (!wanted.length) return sendJson(res, 400, { error: '没有可下载的曲目' });
+      const job = startImportJob(wanted, data.name);
+      return sendJson(res, 200, { jobId: job.id, total: job.total, playlist: data.name });
+    }
+
+    if (pathname.startsWith('/api/playlist/job/') && req.method === 'GET') {
+      const job = importJobs.get(pathname.split('/').pop());
+      if (!job) return sendJson(res, 404, { error: '任务不存在或已过期' });
+      return sendJson(res, 200, {
+        id: job.id,
+        playlist: job.playlist,
+        total: job.total,
+        done: job.done,
+        ok: job.ok,
+        duplicate: job.duplicate,
+        failed: job.failed,
+        current: job.current,
+        errors: job.errors,
+        finished: job.finished,
+        error: job.error,
       });
     }
 

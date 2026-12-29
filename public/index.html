@@ -66,6 +66,7 @@
             <option value="heat">热度从高到低</option>
             <option value="comments">评论从多到少</option>
           </select>
+          <button type="button" class="ghost-btn" id="btnPlaylist" title="导入网易云歌单，批量下载其中歌曲">导入歌单</button>
           <button type="submit" class="primary-btn" id="btnSearch">检索</button>
         </form>
         <div class="hint-line" id="searchHint">
@@ -205,6 +206,33 @@
       <div class="modal-actions">
         <button class="ghost-btn" id="btnSyncCancel">取消</button>
         <button class="primary-btn" id="btnSyncStart">开始同步</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 歌单导入 -->
+  <div class="modal-mask hidden" id="playlistMask">
+    <div class="modal modal-wide">
+      <div class="modal-head">
+        <h2>导入网易云歌单</h2>
+        <button class="icon-btn small" id="btnPlaylistClose" title="关闭">✕</button>
+      </div>
+      <div class="field">
+        <label for="playlistUrl">歌单链接或 ID</label>
+        <input id="playlistUrl" type="text" placeholder="https://music.163.com/#/playlist?id=3778678" autocomplete="off" />
+      </div>
+      <div class="modal-hint" id="playlistHint">
+        支持公开歌单的分享链接或数字 ID；私有歌单需要登录态，无法读取。解析后可整单下载到本地曲库，其中没有免费音频的曲目会被跳过。
+      </div>
+      <div class="playlist-info hidden" id="playlistInfo"></div>
+      <div class="playlist-tracks" id="playlistTracks"></div>
+      <div class="sync-progress hidden" id="playlistProgress">
+        <div class="progress"><div class="progress-fill" id="playlistFill" style="width:0%"></div></div>
+        <div class="sync-text" id="playlistText"></div>
+      </div>
+      <div class="modal-actions">
+        <button class="ghost-btn" id="btnPlaylistParse">解析歌单</button>
+        <button class="primary-btn" id="btnPlaylistStart" disabled>全部下载</button>
       </div>
     </div>
   </div>

@@ -15,6 +15,10 @@ const state = {
   searchNextOffset: 0,
   hasMore: false,
   loadingMore: false,
+  // 歌单导入
+  playlist: null,
+  playlistTracks: [],
+  playlistJobTimer: null,
   // 播放器样式：bar 底部条 / float 悬浮小窗 / stage 全屏唱片
   playerLayout: 'bar',
   // 歌词面板
@@ -53,6 +57,18 @@ const el = {
   syncProgress: $('#syncProgress'),
   syncFill: $('#syncFill'),
   syncText: $('#syncText'),
+  btnPlaylist: $('#btnPlaylist'),
+  playlistMask: $('#playlistMask'),
+  btnPlaylistClose: $('#btnPlaylistClose'),
+  playlistUrl: $('#playlistUrl'),
+  playlistHint: $('#playlistHint'),
+  playlistInfo: $('#playlistInfo'),
+  playlistTracks: $('#playlistTracks'),
+  btnPlaylistParse: $('#btnPlaylistParse'),
+  btnPlaylistStart: $('#btnPlaylistStart'),
+  playlistProgress: $('#playlistProgress'),
+  playlistFill: $('#playlistFill'),
+  playlistText: $('#playlistText'),
   btnQueue: $('#btnQueue'),
   btnLyrics: $('#btnLyrics'),
   btnLayout: $('#btnLayout'),
@@ -619,6 +635,145 @@ el.player.addEventListener('pointercancel', endFloatDrag);
 window.addEventListener('resize', () => {
   if (state.playerLayout === 'float' && floatPos) applyFloatPos(floatPos);
   else updateFloatLyrics();
+});
+
+/* ------------------------------ 歌单导入 ------------------------------ */
+
+function openPlaylistModal() {
+  el.playlistMask.classList.remove('hidden');
+  el.playlistUrl.focus();
+}
+
+function closePlaylistModal() {
+  el.playlistMask.classList.add('hidden');
+}
+
+function renderPlaylistInfo() {
+  const info = state.playlist;
+  if (!info) {
+    el.playlistInfo.classList.add('hidden');
+    el.playlistTracks.innerHTML = '';
+    return;
+  }
+  el.playlistInfo.classList.remove('hidden');
+  const count = state.playlistTracks.length;
+  el.playlistInfo.innerHTML =
+    coverHtml(info.cover, 'cover-sm') +
+    '<div class="playlist-meta"><strong>' + esc(info.name) + '</strong><span>' +
+    esc((info.creator ? info.creator + ' · ' : '') + count + ' 首' + (info.truncated ? '（单次最多读取 ' + count + ' 首）' : '')) +
+    '</span></div>';
+  el.playlistTracks.innerHTML = state.playlistTracks
+    .map((t, i) =>
+      '<div class="playlist-row">' +
+      '<span class="pl-index">' + (i + 1) + '</span>' +
+      '<span class="pl-title" title="' + esc(t.title) + '">' + esc(t.title) + '</span>' +
+      '<span class="pl-artist" title="' + esc(t.artist) + '">' + esc(t.artist) + '</span>' +
+      '<span class="pl-dur">' + fmtDuration(t.durationMs) + '</span>' +
+      '<span class="pl-state">' + (t.downloaded ? '<span class="badge badge-saved">已在曲库</span>' : '') + '</span>' +
+      '</div>'
+    )
+    .join('');
+}
+
+async function parsePlaylist() {
+  const url = el.playlistUrl.value.trim();
+  if (!url) {
+    toast('请粘贴歌单链接或 ID', true);
+    return;
+  }
+  el.btnPlaylistParse.disabled = true;
+  el.btnPlaylistParse.textContent = '解析中';
+  el.btnPlaylistStart.disabled = true;
+  try {
+    const data = await api('/api/playlist', { method: 'POST', body: JSON.stringify({ url }) });
+    state.playlist = data.playlist;
+    state.playlistTracks = data.tracks || [];
+    renderPlaylistInfo();
+    const pending = state.playlistTracks.filter((t) => !t.downloaded).length;
+    const saved = state.playlistTracks.length - pending;
+    el.playlistHint.textContent =
+      '共 ' + state.playlistTracks.length + ' 首' + (saved ? '，其中 ' + saved + ' 首已在曲库' : '') + '。';
+    el.btnPlaylistStart.disabled = pending === 0;
+    el.btnPlaylistStart.textContent = pending ? '全部下载 ' + pending + ' 首' : '全部已在曲库';
+  } catch (err) {
+    toast('解析歌单失败：' + err.message, true);
+  } finally {
+    el.btnPlaylistParse.disabled = false;
+    el.btnPlaylistParse.textContent = '解析歌单';
+  }
+}
+
+function stopPlaylistWatch() {
+  if (state.playlistJobTimer) {
+    clearInterval(state.playlistJobTimer);
+    state.playlistJobTimer = null;
+  }
+}
+
+async function downloadPlaylist() {
+  const url = el.playlistUrl.value.trim();
+  if (!url) return;
+  stopPlaylistWatch();
+  el.btnPlaylistStart.disabled = true;
+  el.playlistProgress.classList.remove('hidden');
+  el.playlistFill.style.width = '0%';
+  el.playlistText.textContent = '准备下载…';
+  try {
+    const data = await api('/api/playlist/download', { method: 'POST', body: JSON.stringify({ url }) });
+    el.playlistText.textContent = '开始下载 0/' + data.total;
+    state.playlistJobTimer = setInterval(() => watchPlaylistJob(data.jobId), 700);
+  } catch (err) {
+    el.btnPlaylistStart.disabled = false;
+    el.playlistText.textContent = '启动失败：' + err.message;
+    toast('歌单下载启动失败：' + err.message, true);
+  }
+}
+
+async function watchPlaylistJob(jobId) {
+  try {
+    const job = await api('/api/playlist/job/' + jobId);
+    const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
+    el.playlistFill.style.width = pct + '%';
+    el.playlistText.textContent = job.finished
+      ? '完成：新增 ' + job.ok + ' 首，已在曲库 ' + job.duplicate + ' 首，失败 ' + job.failed + ' 首'
+      : '下载中 ' + job.done + '/' + job.total + (job.current ? ' · ' + job.current : '');
+    if (!job.finished) return;
+    stopPlaylistWatch();
+    el.btnPlaylistStart.disabled = false;
+    el.btnPlaylistStart.textContent = '再次下载';
+    if (job.errors.length) {
+      el.playlistHint.textContent =
+        '失败 ' + job.failed + ' 首（多为会员曲目或已下架）：' + job.errors.slice(0, 3).join('；');
+    }
+    await loadLibrary();
+    // 重新解析一次，刷新「已在曲库」标记
+    try {
+      const data = await api('/api/playlist', { method: 'POST', body: JSON.stringify({ url: el.playlistUrl.value.trim() }) });
+      state.playlist = data.playlist;
+      state.playlistTracks = data.tracks || [];
+      renderPlaylistInfo();
+    } catch (err) {
+      /* 刷新标记失败不影响下载结果 */
+    }
+    toast('歌单下载完成：新增 ' + job.ok + ' 首，失败 ' + job.failed + ' 首', job.failed > 0);
+  } catch (err) {
+    stopPlaylistWatch();
+    el.playlistText.textContent = '获取进度失败：' + err.message;
+  }
+}
+
+el.btnPlaylist.addEventListener('click', openPlaylistModal);
+el.btnPlaylistClose.addEventListener('click', closePlaylistModal);
+el.playlistMask.addEventListener('click', (event) => {
+  if (event.target === el.playlistMask) closePlaylistModal();
+});
+el.btnPlaylistParse.addEventListener('click', parsePlaylist);
+el.btnPlaylistStart.addEventListener('click', downloadPlaylist);
+el.playlistUrl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    parsePlaylist();
+  }
 });
 
 /* ------------------------------ 歌词 ------------------------------ */

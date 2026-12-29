@@ -1727,8 +1727,9 @@ function renderUpdateInfo(data) {
     setUpdateHint(data.error, true);
     return;
   }
+  const notice = data.notice ? '（' + data.notice + '）' : '';
   if (!data.hasUpdate) {
-    setUpdateHint('当前已是最新版本（v' + data.current + '）。');
+    setUpdateHint('当前已是最新版本（v' + data.current + '）。' + notice);
     return;
   }
   if (data.notes) {
@@ -1737,12 +1738,12 @@ function renderUpdateInfo(data) {
   }
   if (data.htmlUrl) el.btnUpdatePage.classList.remove('hidden');
   if (data.mode === 'exe') {
-    setUpdateHint('发现新版本 v' + String(data.latest).replace(/^v/i, '') + '，点「立即更新」自动下载并重启程序。');
+    setUpdateHint('发现新版本 v' + String(data.latest).replace(/^v/i, '') + '，点「立即更新」自动下载并重启程序。' + notice);
     el.btnUpdateApply.disabled = false;
   } else {
     // 源码运行模式不能替换自己，只提示去拉代码或下 exe
     setUpdateHint(
-      '发现新版本 v' + String(data.latest).replace(/^v/i, '') + '。当前是源码运行模式，请在项目目录执行 git pull 更新，或改用绿色版 exe。'
+      '发现新版本 v' + String(data.latest).replace(/^v/i, '') + '。当前是源码运行模式，请在项目目录执行 git pull 更新，或改用绿色版 exe。' + notice
     );
   }
 }
@@ -1965,7 +1966,9 @@ el.btnUpdate.addEventListener('click', () => {
   openUpdateModal();
   resetUpdateProgress();
   el.btnUpdateApply.textContent = '立即更新';
-  checkUpdate({ force: true });
+  // 10 分钟内的结果直接复用，避免反复点按钮把 GitHub 的匿名调用额度刷光
+  const checkedAt = (updateInfo && updateInfo.checkedAt) || 0;
+  checkUpdate({ force: !checkedAt || Date.now() - checkedAt > 10 * 60 * 1000 });
 });
 el.btnUpdateClose.addEventListener('click', closeUpdateModal);
 el.btnUpdateLater.addEventListener('click', closeUpdateModal);

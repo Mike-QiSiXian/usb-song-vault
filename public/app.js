@@ -1311,12 +1311,12 @@ function updateNowDownload() {
   if (!btn) return;
   const item = state.current;
   if (!item || item.kind !== 'online' || findSavedTrack(item)) {
-    btn.classList.add('hidden');
+    btn.classList.add('off');
     return;
   }
-  btn.classList.remove('hidden');
+  btn.classList.remove('off');
+  btn.classList.remove('downloading');
   btn.disabled = false;
-  btn.textContent = '下载';
   btn.title = item.preview
     ? '这首只有 30 秒试听，下载下来的也是试听片段'
     : '下载到本地曲库（' + item.title + '）';
@@ -2137,7 +2137,8 @@ el.btnNowDownload.addEventListener('click', async () => {
   if (!item || item.kind !== 'online') return;
   const btn = el.btnNowDownload;
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span>下载中';
+  btn.classList.add('downloading');
+  btn.title = '正在下载…';
   try {
     const data = await api('/api/download', { method: 'POST', body: JSON.stringify({ uid: item.uid }) });
     item.downloaded = true;
@@ -2153,8 +2154,9 @@ el.btnNowDownload.addEventListener('click', async () => {
     renderSearch();
   } catch (err) {
     toast(err.message, true);
+    btn.classList.remove('downloading');
     btn.disabled = false;
-    btn.textContent = '下载';
+    updateNowDownload();
   }
 });
 el.btnQueueClear.addEventListener('click', () => {

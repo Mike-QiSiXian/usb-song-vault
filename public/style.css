@@ -561,7 +561,10 @@ body {
 
 .player-now { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .player-meta { min-width: 0; }
-.now-download { flex: none; margin-left: 4px; }
+/* 播放器控制区里的下载按钮：不可用时占位保留，保证播放键始终居中；下载中让图标转起来 */
+.controls .icon-btn.off { visibility: hidden; pointer-events: none; }
+.icon-btn.downloading { opacity: 0.55; cursor: default; }
+.icon-btn.downloading svg { animation: spin 0.9s linear infinite; }
 .now-title {
   font-size: 14px;
   font-weight: 500;

@@ -2242,6 +2242,7 @@ async function checkUpdate(options) {
     const data = await api('/api/update/check' + (opts.force ? '?force=1' : ''));
     updateInfo = data;
     renderUpdateInfo(data);
+    await syncUpdateProgress();
     if (opts.silent && data.hasUpdate) {
       toast('发现新版本 v' + String(data.latest).replace(/^v/i, '') + '，点顶栏的更新按钮可升级');
     }
@@ -2332,8 +2333,80 @@ async function findRestartPort(fromVersion) {
   return 0;
 }
 
+// 后台真实的下载进度：关掉弹窗再打开、或者中途刷新过页面，都要能接着看到，
+// 否则界面又显示「有新版本 + 立即更新」，点下去只会被后台的「正在下载」挡掉，看起来像点了没反应
+async function syncUpdateProgress() {
+  let st = null;
+  try {
+    st = await api('/api/update/status');
+  } catch (err) {
+    return;
+  }
+  if (!st) return;
+  if (st.stage === 'downloading') {
+    const pct = st.total ? Math.min(100, Math.round((st.received / st.total) * 100)) : 0;
+    el.updateProgress.classList.remove('hidden');
+    el.updateFill.style.width = pct + '%';
+    el.updateText.textContent = st.total
+      ? '已下载 ' + fmtSize(st.received) + ' / ' + fmtSize(st.total) + '（' + pct + '%）'
+      : '已下载 ' + fmtSize(st.received);
+    el.btnUpdateApply.disabled = true;
+    el.btnUpdateApply.textContent = '更新中…';
+    setUpdateHint('正在下载更新包，请保持网络畅通；完成后会自动替换并重启，这个窗口先别关。');
+    // 本页没有在盯进度（比如中途刷新过页面）：由这里接着盯完并完成安装
+    if (!updateBusy) resumeUpdateFlow();
+  } else if (st.stage === 'downloaded' && updateInfo && updateInfo.hasUpdate) {
+    el.updateProgress.classList.remove('hidden');
+    el.updateFill.style.width = '100%';
+    el.updateText.textContent = '更新包已就绪（' + fmtSize(st.received) + '）';
+    el.btnUpdateApply.disabled = false;
+    el.btnUpdateApply.textContent = '立即安装';
+    setUpdateHint('更新包已下载完成，点「立即安装」替换程序并重启。');
+  }
+}
+
+// 盯进度 -> 替换 -> 等重启：同一页面同一时间只跑一个，避免重复安装
+let updateFlow = null;
+function ensureUpdateFlow() {
+  if (updateFlow) return updateFlow;
+  updateFlow = (async () => {
+    await watchUpdateDownload();
+    setUpdateHint('下载完成，正在替换程序并重启…');
+    await api('/api/update/apply', { method: 'POST' });
+    const fromVersion = (updateInfo && updateInfo.current) || '';
+    setUpdateHint('更新已生效，正在等待新版本启动，本页会自动刷新，请稍等（不用手动关窗口）…');
+    el.updateText.textContent = '';
+    el.btnUpdateApply.textContent = '已更新';
+    el.btnUpdateApply.disabled = true;
+    el.updateDot.classList.add('hidden');
+    awaitRestarted(fromVersion);
+  })();
+  const clear = () => {
+    updateFlow = null;
+  };
+  updateFlow.then(clear, clear);
+  return updateFlow;
+}
+
+function resumeUpdateFlow() {
+  updateBusy = true;
+  ensureUpdateFlow()
+    .catch((err) => {
+      setUpdateHint('下载更新包失败：' + err.message, true);
+      el.btnUpdateApply.disabled = false;
+      el.btnUpdateApply.textContent = '立即更新';
+    })
+    .finally(() => {
+      updateBusy = false;
+    });
+}
+
 async function startUpdate() {
-  if (updateBusy) return;
+  if (updateBusy) {
+    // 之前已经在下（或正在重启）：给个明确反馈，别让按钮看起来像失灵
+    toast('更新正在进行，完成后会自动重启，请稍候', true);
+    return;
+  }
   if (!updateInfo || !updateInfo.hasUpdate) {
     toast('当前已是最新版本', true);
     return;
@@ -2343,17 +2416,21 @@ async function startUpdate() {
   el.btnUpdateApply.textContent = '更新中…';
   el.updateProgress.classList.remove('hidden');
   try {
-    setUpdateHint('正在下载更新包，请保持网络畅通…');
-    await api('/api/update/download', { method: 'POST' });
-    await watchUpdateDownload();
-    setUpdateHint('下载完成，正在替换程序并重启…');
-    await api('/api/update/apply', { method: 'POST' });
-    const fromVersion = (updateInfo && updateInfo.current) || '';
-    setUpdateHint('更新已生效，正在等待新版本启动，本页会自动刷新，请稍等（不用手动关窗口）…');
-    el.updateText.textContent = '';
-    el.btnUpdateApply.textContent = '已更新';
-    el.updateDot.classList.add('hidden');
-    awaitRestarted(fromVersion);
+    // 更新包可能已经下好了（上次中途关了弹窗、或刷新过页面）：直接安装，不用重下
+    let st = null;
+    try {
+      st = await api('/api/update/status');
+    } catch (err) {
+      st = null;
+    }
+    if (st && st.stage === 'downloaded') {
+      el.updateFill.style.width = '100%';
+      el.updateText.textContent = '更新包已就绪（' + fmtSize(st.received) + '）';
+    } else {
+      setUpdateHint('正在下载更新包，请保持网络畅通…');
+      await api('/api/update/download', { method: 'POST' });
+    }
+    await ensureUpdateFlow();
   } catch (err) {
     setUpdateHint(err.message, true);
     el.btnUpdateApply.disabled = false;
@@ -2504,15 +2581,23 @@ el.btnUpdate.addEventListener('click', () => {
   // 缓存只服务于程序启动时的静默检查（省 GitHub 匿名调用额度）
   checkUpdate({ force: true });
 });
-el.btnUpdateClose.addEventListener('click', closeUpdateModal);
-el.btnUpdateLater.addEventListener('click', closeUpdateModal);
+// 下载/替换过程中不让关窗：否则后台还在下，界面上又显示「有新版本」，再点就没反应了
+function closeUpdateModalSafely() {
+  if (updateBusy) {
+    toast('正在更新中，完成后会自动重启，请不要关闭这个窗口', true);
+    return;
+  }
+  closeUpdateModal();
+}
+el.btnUpdateClose.addEventListener('click', closeUpdateModalSafely);
+el.btnUpdateLater.addEventListener('click', closeUpdateModalSafely);
 el.btnUpdateApply.addEventListener('click', startUpdate);
 el.btnUpdatePage.addEventListener('click', () => {
   const url = (updateInfo && (updateInfo.htmlUrl || updateInfo.releasePage)) || '';
   if (url) window.open(url, '_blank', 'noopener');
 });
 el.updateMask.addEventListener('click', (event) => {
-  if (event.target === el.updateMask) closeUpdateModal();
+  if (event.target === el.updateMask) closeUpdateModalSafely();
 });
 
 document.querySelectorAll('.tab').forEach((tab) => {

@@ -144,6 +144,9 @@ const el = {
   iconVol: $('#iconVol'),
   iconVolMuted: $('#iconVolMuted'),
   toast: $('#toast'),
+  playerNotice: $('#playerNotice'),
+  playerNoticeText: $('#playerNoticeText'),
+  playerNoticeClose: $('#playerNoticeClose'),
 };
 
 /* ------------------------------ 工具函数 ------------------------------ */
@@ -217,6 +220,22 @@ function toast(message, isError) {
   toastTimer = setTimeout(() => {
     el.toast.className = 'toast';
   }, 3200);
+}
+
+// 常驻提示：像「这首没有可用音源，已跳过」这种必须让用户看到的信息，不能只靠 3 秒就消失的 toast，
+// 否则自动切下一首时提示一闪而过，用户只能再点一次才知道是哪首出了问题
+function showNotice(message) {
+  if (!el.playerNotice) return;
+  el.playerNoticeText.textContent = message;
+  el.playerNotice.classList.remove('hidden');
+  document.body.classList.add('has-notice');
+}
+
+function clearNotice() {
+  if (!el.playerNotice) return;
+  el.playerNotice.classList.add('hidden');
+  el.playerNoticeText.textContent = '';
+  document.body.classList.remove('has-notice');
 }
 
 async function api(path, options) {
@@ -856,11 +875,19 @@ function playPlaylistTrack(uid) {
     else audio.play().catch((err) => toast('无法播放：' + err.message, true));
     return;
   }
+  const track = state.playlistTracks.find((t) => t.uid === uid);
+  // 已知没有音源的曲目不去请求音频，直接把原因留在播放器上（toast 一闪而过，看不清是哪首）
+  if (track && track.playable === false) {
+    showNotice('「' + (track.title || '这首') + '」没有可用音源（会员专享 / 已下架 / 无版权），无法试听');
+    return;
+  }
   const visible = playlistVisibleTracks();
   const list = visible.some((t) => t.uid === uid) ? visible : state.playlistTracks;
-  const index = list.findIndex((t) => t.uid === uid);
+  // 队列里剔掉已知没有音源的曲目，连播时不会因为它们突然中断
+  const items = list.filter((t) => t.playable !== false).map(queueItemFromResult);
+  const index = items.findIndex((item) => item.uid === uid);
   if (index < 0) return;
-  startQueue(list.map(queueItemFromResult), index);
+  startQueue(items, index);
 }
 
 // 把「这首没有音源」记进歌单快照，下次打开列表还能看到标记
@@ -1312,8 +1339,10 @@ function updateNowDownload() {
   const btn = el.btnNowDownload;
   if (!btn) return;
   const item = state.current;
-  if (!item || item.kind !== 'online' || findSavedTrack(item)) {
+  // 已知没有音源的曲目不该出现下载按钮（点了也只会报错），曲库里已有的同理
+  if (!item || item.kind !== 'online' || item.playable === false || findSavedTrack(item)) {
     btn.classList.add('off');
+    btn.classList.remove('downloading');
     return;
   }
   btn.classList.remove('off');
@@ -1329,11 +1358,13 @@ function coverPathOf(track) {
 }
 
 // 统一队列条目：kind = 'local'（已下载）| 'online'（在线试听）
+// playable === false 表示已知没有音源（歌单快照里标过的），播放时直接跳过、也不给下载按钮
 function queueItemFromResult(result) {
   return {
     kind: 'online',
     uid: result.uid,
     preview: !!result.preview,
+    playable: result.playable !== false,
     title: result.title,
     artist: result.artist,
     album: result.album || '',
@@ -1369,9 +1400,92 @@ function queueFromLibrary() {
   return libraryFiltered().map(queueItemFromTrack);
 }
 
-async function playQueueAt(index) {
+// 队列里已知没有音源的线上曲目：不加载音频（设成「当前」会让人以为在播，还会冒出下载按钮）
+function isDeadItem(item) {
+  return !!(item && item.kind === 'online' && item.playable === false);
+}
+
+// 随机挑一首（队列只有一首时就是它自己）
+function randomIndex(from) {
+  const total = state.queue.length;
+  if (total <= 1) return 0;
+  let next = from;
+  while (next === from) next = Math.floor(Math.random() * total);
+  return next;
+}
+
+// 下一首的索引：随机模式随机挑；顺序模式到末尾返回 -1；其余模式回绕
+function nextIndexFrom(from) {
+  const total = state.queue.length;
+  if (!total) return -1;
+  if (state.playMode === 'shuffle') return randomIndex(from);
+  if (from + 1 < total) return from + 1;
+  if (state.playMode === 'sequential') return -1;
+  return 0;
+}
+
+// 找不到音源时同步进歌单快照：列表里立刻变成「无音源」，下载按钮也随之消失，下次打开还在
+function markPlaylistTrackUnavailable(uid) {
+  const track = state.playlistTracks.find((t) => t.uid === uid);
+  if (!track || track.playable === false) return;
+  track.playable = false;
+  savePlaylistTrackState(uid, false);
+  if (!el.playlistMask.classList.contains('hidden')) renderPlaylistDetail();
+}
+
+// 连播时才发现的「没有音源」：标记这首歌、留一条常驻提示，然后自动跳到下一首。
+// 连续好几首都失败就停下来（队列里可能全是失效链接，没必要一直请求）
+let runtimeFailStreak = 0;
+function handleUnavailableItem(item, reason) {
+  if (!item || item.kind !== 'online' || item.playable === false) return false;
+  item.playable = false;
+  runtimeFailStreak += 1;
+  markPlaylistTrackUnavailable(item.uid);
+  updateNowDownload();
+  renderSearch();
+  renderQueue();
+  const note = '「' + item.title + '」' + (reason || '没有可用音源');
+  if (runtimeFailStreak > 3) {
+    state.playing = false;
+    updatePlayIcon();
+    showNotice('连续 ' + runtimeFailStreak + ' 首都没有可用音源，已停止播放');
+    return true;
+  }
+  showNotice(note + '，已自动跳过');
+  goNext(true);
+  return true;
+}
+
+async function playQueueAt(index, options) {
+  const opts = options || {};
+  if (index < 0 || index >= state.queue.length) return;
+  // 已知没有音源的曲目直接跳过：先把它们从「要播的这首」里排除掉，别让连播到这里卡住
+  const first = index;
+  const skipped = [];
+  let idx = index;
+  while (idx >= 0 && isDeadItem(state.queue[idx])) {
+    skipped.push(state.queue[idx]);
+    idx = nextIndexFrom(idx);
+    if (idx === first || skipped.length >= state.queue.length) {
+      idx = -1;
+      break;
+    }
+  }
+  const skippedNote = skipped.length
+    ? '「' + skipped[0].title + '」' + (skipped.length > 1 ? ' 等 ' + skipped.length + ' 首' : '') +
+      '没有可用音源'
+    : '';
+  if (idx < 0) {
+    state.playing = false;
+    updatePlayIcon();
+    renderQueue();
+    showNotice(skippedNote ? skippedNote + '，队列里没有能播放的了' : '队列里没有能播放的曲目了');
+    return;
+  }
+  if (skippedNote) showNotice(skippedNote + '，已自动跳过');
+  else if (!opts.auto) clearNotice();
+  index = idx;
   const item = state.queue[index];
-  if (!item) return;
   state.index = index;
   state.current = item;
   setNowPlaying(item);
@@ -1390,9 +1504,14 @@ async function playQueueAt(index) {
   try {
     await audio.play();
     state.playing = true;
+    runtimeFailStreak = 0;
   } catch (err) {
     state.playing = false;
-    toast('无法播放：' + (err.message || '音频加载失败'), true);
+    // 被下一首打断（AbortError）属于正常切换，不算这首歌有问题
+    if (!(err && err.name === 'AbortError')) {
+      if (item.kind === 'online') handleUnavailableItem(item, '没有可用音源');
+      else toast('无法播放：' + (err.message || '音频加载失败'), true);
+    }
   }
   updatePlayIcon();
   renderSearch();
@@ -1519,42 +1638,23 @@ function applyTheme(theme, silent) {
   if (!silent) toast(next === 'light' ? '已切换到明亮模式' : '已切换到暗色模式');
 }
 
-function playRandom() {
-  if (!state.queue.length) return;
-  if (state.queue.length === 1) {
-    playQueueAt(0);
-    return;
-  }
-  let next = state.index;
-  while (next === state.index) next = Math.floor(Math.random() * state.queue.length);
-  playQueueAt(next);
-}
-
 // 下一首：随机模式下随机挑一首；顺序模式到末尾即停；其余模式回绕
 function goNext(auto) {
   if (!state.queue.length) return;
-  if (state.playMode === 'shuffle') {
-    playRandom();
-    return;
-  }
-  const next = state.index + 1;
-  if (next < state.queue.length) {
-    playQueueAt(next);
-    return;
-  }
-  if (state.playMode === 'sequential') {
+  const next = nextIndexFrom(state.index);
+  if (next < 0) {
     state.playing = false;
     updatePlayIcon();
     if (auto) toast('已播放到队列末尾（顺序播放）');
     return;
   }
-  playQueueAt(0);
+  playQueueAt(next, { auto: !!auto });
 }
 
 function goPrev() {
   if (!state.queue.length) return;
   if (state.playMode === 'shuffle') {
-    playRandom();
+    playQueueAt(randomIndex(state.index));
     return;
   }
   playQueueAt(state.index <= 0 ? state.queue.length - 1 : state.index - 1);
@@ -1576,12 +1676,14 @@ function renderQueue(scrollToActive) {
   el.queueList.innerHTML = state.queue
     .map((item, index) => {
       const active = index === state.index;
+      const dead = isDeadItem(item);
       return (
-        '<div class="q-row' + (active ? ' active' : '') + '" data-index="' + index + '">' +
+        '<div class="q-row' + (active ? ' active' : '') + (dead ? ' no-source' : '') + '" data-index="' + index + '">' +
         '<span class="q-index">' + (active ? '♪' : index + 1) + '</span>' +
         '<div class="row-main">' +
         '<div class="row-title">' + esc(item.title) + '</div>' +
-        '<div class="row-sub">' + esc(item.artist) + (item.sourceName ? ' · ' + esc(item.sourceName) : '') + '</div>' +
+        '<div class="row-sub">' + esc(item.artist) + (item.sourceName ? ' · ' + esc(item.sourceName) : '') +
+        (dead ? ' · <span class="badge badge-off">无音源</span>' : '') + '</div>' +
         '</div>' +
         '<span class="row-dur">' + fmtDuration(item.durationMs) + '</span>' +
         '<div class="q-actions">' +
@@ -2130,6 +2232,7 @@ el.btnPlay.addEventListener('click', () => {
 el.btnPrev.addEventListener('click', () => goPrev());
 el.btnNext.addEventListener('click', () => goNext(false));
 el.btnMode.addEventListener('click', cyclePlayMode);
+if (el.playerNoticeClose) el.playerNoticeClose.addEventListener('click', clearNotice);
 el.btnTheme.addEventListener('click', () => {
   applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
 });
@@ -2231,9 +2334,16 @@ audio.addEventListener('ended', () => {
 });
 audio.addEventListener('error', () => {
   if (!audio.src) return;
-  toast('音频加载失败，可能是该曲目已失效', true);
+  const item = state.current;
   state.playing = false;
   updatePlayIcon();
+  // 线上曲目加载不出来（多为音源已下架）：标记成无音源、留常驻提示并跳到下一首，别只弹个 toast
+  if (item && item.kind === 'online') {
+    if (item.playable === false) return;
+    handleUnavailableItem(item, '没有可用音源');
+    return;
+  }
+  toast('音频加载失败，可能是该曲目已失效', true);
 });
 audio.addEventListener('loadedmetadata', () => {
   el.timeDur.textContent = fmtClock(audio.duration);

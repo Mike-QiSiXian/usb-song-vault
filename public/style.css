@@ -1008,6 +1008,9 @@ html[data-layout="stage"] .lyric-line.active { font-size: 18px; }
   font-variant-numeric: tabular-nums;
 }
 .q-row.active .q-index { color: var(--accent); }
+/* 队列里已知没有音源的曲目：压暗并标出来，免得点了才发现放不了 */
+.q-row.no-source .row-title,
+.q-row.no-source .row-sub { opacity: 0.55; }
 .q-row .row-dur { font-size: 11px; text-align: right; }
 .q-actions { display: flex; gap: 4px; opacity: 0; transition: opacity 0.15s; }
 .q-row:hover .q-actions { opacity: 1; }
@@ -1269,6 +1272,47 @@ html[data-layout="stage"] .lyric-line.active { font-size: 18px; }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.error { border-color: rgba(255, 107, 129, 0.5); color: var(--toast-error-text); }
+
+/* 播放器上方的常驻提示：「这首没有音源、已跳过」这类信息不能一闪而过，
+   一直显示到用户点 × 或主动换了歌；有它时 toast 自动让出位置 */
+.player-notice {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--player-h) + 20px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(680px, calc(100vw - 40px));
+  padding: 9px 10px 9px 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #ffc271;
+  background: var(--toast-bg);
+  border: 1px solid rgba(255, 194, 113, 0.45);
+  border-radius: 10px;
+  box-shadow: var(--modal-shadow);
+  z-index: 41;
+}
+.player-notice-close {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  line-height: 1;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.player-notice-close:hover { opacity: 1; background: rgba(255, 255, 255, 0.08); }
+body.has-notice .toast { bottom: calc(var(--player-h) + 72px); }
+:root[data-theme="light"] .player-notice { color: #d9480f; border-color: rgba(217, 72, 15, 0.35); }
+:root[data-theme="light"] .player-notice-close:hover { background: rgba(0, 0, 0, 0.06); }
 
 @media (max-width: 900px) {
   .topbar { padding: 14px 16px 10px; }

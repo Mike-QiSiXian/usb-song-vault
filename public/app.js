@@ -29,6 +29,8 @@ const state = {
   lyricIndex: -1,
   lyricsKey: '',
   lyricsCache: new Map(),
+  // 检查更新是否正在进行（连点时只发一次请求）
+  updateChecking: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -1818,6 +1820,9 @@ function renderUpdateInfo(data) {
 
 async function checkUpdate(options) {
   const opts = options || {};
+  // 连点按钮时只保留一次请求，避免重复占用额度
+  if (state.updateChecking) return;
+  state.updateChecking = true;
   el.btnUpdate.classList.add('spin');
   if (!opts.silent) {
     setUpdateHint('正在从 GitHub 获取最新版本…');
@@ -1833,6 +1838,7 @@ async function checkUpdate(options) {
   } catch (err) {
     if (!opts.silent) setUpdateHint('检查更新失败：' + err.message, true);
   } finally {
+    state.updateChecking = false;
     el.btnUpdate.classList.remove('spin');
   }
 }
@@ -2084,9 +2090,9 @@ el.btnUpdate.addEventListener('click', () => {
   openUpdateModal();
   resetUpdateProgress();
   el.btnUpdateApply.textContent = '立即更新';
-  // 10 分钟内的结果直接复用，避免反复点按钮把 GitHub 的匿名调用额度刷光
-  const checkedAt = (updateInfo && updateInfo.checkedAt) || 0;
-  checkUpdate({ force: !checkedAt || Date.now() - checkedAt > 10 * 60 * 1000 });
+  // 主动点按钮就是想马上知道有没有新版本，必须绕过后台的 10 分钟缓存重新查一次；
+  // 缓存只服务于程序启动时的静默检查（省 GitHub 匿名调用额度）
+  checkUpdate({ force: true });
 });
 el.btnUpdateClose.addEventListener('click', closeUpdateModal);
 el.btnUpdateLater.addEventListener('click', closeUpdateModal);

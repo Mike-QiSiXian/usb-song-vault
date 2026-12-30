@@ -1453,6 +1453,35 @@ function applyDlState(data) {
   // 开关以「配置开启 + 窗口真的在跑」为准：窗口被意外关掉时界面不会一直显示已开启
   state.dlEnabled = !!(state.dlConfig.enabled && data.running);
   state.dlError = data.error || '';
+  watchDlRunning();
+}
+
+// 桌面歌词窗右上角的 × 会直接把它关掉（服务端结束进程），这里隔几秒对一下状态，
+// 免得设置弹窗里的勾选框还显示「已开启」
+let dlWatchTimer = null;
+function watchDlRunning() {
+  if (!state.dlEnabled) {
+    clearInterval(dlWatchTimer);
+    dlWatchTimer = null;
+    return;
+  }
+  if (dlWatchTimer) return;
+  dlWatchTimer = setInterval(checkDlRunning, 4000);
+}
+
+async function checkDlRunning() {
+  let data = null;
+  try {
+    data = await api('/api/desktop-lyrics');
+  } catch (err) {
+    return;
+  }
+  if (!data || data.running) return;
+  clearInterval(dlWatchTimer);
+  dlWatchTimer = null;
+  applyDlState(data);
+  renderDlForm();
+  toast('桌面歌词已关闭');
 }
 
 function renderDlForm() {

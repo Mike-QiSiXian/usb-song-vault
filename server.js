@@ -16,6 +16,9 @@ const playlist = require('./lib/playlist');
 const playlistStore = require('./lib/playlist-store');
 const lyrics = require('./lib/lyrics');
 const desktopLyrics = require('./lib/desktop-lyrics');
+
+// 桌面歌词的事件订阅者（页面打开时会连上来，歌词窗里的按钮动作通过它推给页面）
+const dlClients = new Set();
 const drives = require('./lib/drives');
 const sync = require('./lib/sync');
 const update = require('./lib/update');
@@ -810,6 +813,47 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       desktopLyrics.updateLines(body);
       return sendJson(res, 200, { ok: true });
+    }
+
+    // 桌面歌词：歌词窗右上角的齿轮被点了 -> 通知页面把设置弹窗打开
+    if (pathname === '/api/desktop-lyrics/action' && req.method === 'POST') {
+      const body = await readBody(req);
+      const action = String(body.action || '');
+      const payload = 'data: ' + JSON.stringify({ action }) + '\n\n';
+      for (const client of dlClients) {
+        try {
+          client.res.write(payload);
+        } catch (err) {
+          dlClients.delete(client);
+        }
+      }
+      return sendJson(res, 200, { ok: true, clients: dlClients.size });
+    }
+
+    // 桌面歌词：页面订阅的事件流（SSE），窗口里的按钮动作会推过来
+    if (pathname === '/api/desktop-lyrics/events' && req.method === 'GET') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store',
+        Connection: 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+      });
+      res.write(': connected\n\n');
+      const client = { res };
+      dlClients.add(client);
+      // 隔一会儿发个注释行，避免连接被中间层当成空闲断掉
+      const keepAlive = setInterval(() => {
+        try {
+          res.write(': ping\n\n');
+        } catch (err) {
+          /* 连接已断，close 里统一清理 */
+        }
+      }, 25000);
+      req.on('close', () => {
+        clearInterval(keepAlive);
+        dlClients.delete(client);
+      });
+      return;
     }
 
     if (pathname === '/api/search' && req.method === 'GET') {

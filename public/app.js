@@ -1575,6 +1575,15 @@ function pushDesktopLyricsLines() {
   api('/api/desktop-lyrics/lines', { method: 'POST', body: JSON.stringify({ current, next }) }).catch(() => {});
 }
 
+// 顶栏/播放器上的按钮：一下开、一下关，不弹设置窗
+async function toggleDeskLyrics() {
+  if (state.dlEnabled) {
+    await setDlEnabled(false);
+    return;
+  }
+  await setDlEnabled(true);
+}
+
 async function setDlEnabled(on) {
   if (on && state.dlSupported === false) {
     toast('桌面歌词目前只支持 Windows', true);
@@ -1606,10 +1615,30 @@ async function setDlEnabled(on) {
 }
 
 function bindDeskLyrics() {
+  // 点一下就开/关桌面歌词（不再先弹设置窗）；要改配色、字号，点歌词框右上角的齿轮，或右键这个按钮
   el.btnDeskLyrics.addEventListener('click', () => {
-    if (!el.dlMask.classList.contains('hidden')) closeDlModal();
-    else openDlModal();
+    toggleDeskLyrics();
   });
+  el.btnDeskLyrics.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    openDlModal();
+  });
+  // 歌词框右上角的齿轮被点 -> 服务端用 SSE 推一条事件过来，这里把设置弹窗打开
+  if (typeof EventSource !== 'undefined') {
+    const events = new EventSource('/api/desktop-lyrics/events');
+    events.onmessage = (event) => {
+      let data = null;
+      try {
+        data = JSON.parse(event.data);
+      } catch (err) {
+        return;
+      }
+      if (data && data.action === 'settings') {
+        openDlModal();
+        window.focus();
+      }
+    };
+  }
   el.btnDlClose.addEventListener('click', closeDlModal);
   el.btnDlClose2.addEventListener('click', closeDlModal);
   el.dlMask.addEventListener('click', (event) => {

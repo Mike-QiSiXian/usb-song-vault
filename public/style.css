@@ -1292,12 +1292,44 @@ html[data-layout="stage"] .lyric-line.active { font-size: 18px; }
   font-size: 12px;
   line-height: 1.7;
   color: var(--text-dim);
-  white-space: pre-wrap;
+  white-space: normal;
   word-break: break-word;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+/* 发布说明按 Markdown 渲染出来的排版 */
+.update-notes h4,
+.update-notes h5 { margin: 10px 0 6px; font-size: 13px; color: var(--text); }
+.update-notes h4:first-child,
+.update-notes h5:first-child { margin-top: 0; }
+.update-notes p { margin: 0 0 6px; }
+.update-notes ul,
+.update-notes ol { margin: 0 0 8px; padding-left: 18px; }
+.update-notes li { margin: 2px 0; }
+.update-notes code {
+  padding: 1px 5px;
+  font-size: 11px;
+  color: var(--text);
+  background: var(--code-bg);
+  border-radius: 5px;
+}
+.update-notes pre {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  background: var(--code-bg);
+  border-radius: 8px;
+}
+.update-notes pre code { padding: 0; background: transparent; }
+.update-notes a { color: var(--accent-2); text-decoration: underline; }
+.update-notes blockquote {
+  margin: 0 0 8px;
+  padding: 2px 10px;
+  color: var(--text-dim);
+  border-left: 2px solid var(--line-strong);
+}
+.update-notes hr { margin: 10px 0; border: 0; border-top: 1px solid var(--line); }
 .modal-hint.update-error { color: var(--danger); }
 
 .sync-progress { margin-bottom: 14px; }

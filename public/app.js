@@ -311,6 +311,102 @@ function libraryFiltered() {
   );
 }
 
+// 发布说明是 Markdown（##、**加粗**、- 列表这些）：渲染成简单 HTML 再显示，
+// 先整体转义再做替换，保证远端内容不会被当成 HTML/脚本执行
+function renderMarkdown(source) {
+  const inline = (text) =>
+    esc(text)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let list = '';
+  let para = [];
+  let code = null;
+  const flushPara = () => {
+    if (para.length) {
+      out.push('<p>' + para.join('<br>') + '</p>');
+      para = [];
+    }
+  };
+  const flushList = () => {
+    if (list) {
+      out.push('</' + list + '>');
+      list = '';
+    }
+  };
+  const flushAll = () => {
+    flushPara();
+    flushList();
+  };
+  lines.forEach((raw) => {
+    const line = raw.replace(/\s+$/, '');
+    if (code) {
+      if (/^```/.test(line)) {
+        out.push('<pre><code>' + code.join('\n') + '</code></pre>');
+        code = null;
+      } else {
+        code.push(esc(line));
+      }
+      return;
+    }
+    if (/^```/.test(line)) {
+      flushAll();
+      code = [];
+      return;
+    }
+    if (!line.trim()) {
+      flushAll();
+      return;
+    }
+    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    if (heading) {
+      flushAll();
+      const tag = heading[1].length <= 2 ? 'h4' : 'h5';
+      out.push('<' + tag + '>' + inline(heading[2]) + '</' + tag + '>');
+      return;
+    }
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
+      flushAll();
+      out.push('<hr>');
+      return;
+    }
+    const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
+    if (bullet) {
+      flushPara();
+      if (list !== 'ul') {
+        flushList();
+        out.push('<ul>');
+        list = 'ul';
+      }
+      out.push('<li>' + inline(bullet[1]) + '</li>');
+      return;
+    }
+    const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (numbered) {
+      flushPara();
+      if (list !== 'ol') {
+        flushList();
+        out.push('<ol>');
+        list = 'ol';
+      }
+      out.push('<li>' + inline(numbered[1]) + '</li>');
+      return;
+    }
+    if (/^>\s?/.test(line)) {
+      flushAll();
+      out.push('<blockquote>' + inline(line.replace(/^>\s?/, '')) + '</blockquote>');
+      return;
+    }
+    flushList();
+    para.push(inline(line));
+  });
+  if (code) out.push('<pre><code>' + code.join('\n') + '</code></pre>');
+  flushAll();
+  return out.join('');
+}
+
 function renderLibrary() {
   const tracks = libraryFiltered();
   if (!state.library.length) {
@@ -2117,7 +2213,7 @@ function renderUpdateInfo(data) {
     return;
   }
   if (data.notes) {
-    el.updateNotes.textContent = data.notes;
+    el.updateNotes.innerHTML = renderMarkdown(data.notes);
     el.updateNotes.classList.remove('hidden');
   }
   if (data.htmlUrl) el.btnUpdatePage.classList.remove('hidden');

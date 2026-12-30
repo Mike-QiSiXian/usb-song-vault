@@ -609,6 +609,9 @@ body {
   box-shadow: 0 0 0 2px var(--card);
 }
 .update-btn.spin svg { animation: update-spin 1s linear infinite; }
+/* 更新包在后台下载时：图标慢慢转，提示还在进行，不用一直开着弹窗 */
+.update-btn.downloading { color: var(--accent); }
+.update-btn.downloading svg { animation: update-spin 2s linear infinite; }
 @keyframes update-spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }

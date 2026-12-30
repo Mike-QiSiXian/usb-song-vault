@@ -2369,6 +2369,9 @@ async function syncUpdateProgress() {
 let updateFlow = null;
 function ensureUpdateFlow() {
   if (updateFlow) return updateFlow;
+  // 弹窗关掉后也要能看出「还在下」：顶栏更新按钮转圈
+  el.btnUpdate.classList.add('downloading');
+  el.btnUpdate.title = '正在后台下载更新，点这里查看进度';
   updateFlow = (async () => {
     await watchUpdateDownload();
     setUpdateHint('下载完成，正在替换程序并重启…');
@@ -2381,10 +2384,12 @@ function ensureUpdateFlow() {
     el.updateDot.classList.add('hidden');
     awaitRestarted(fromVersion);
   })();
-  const clear = () => {
+  const done = () => {
     updateFlow = null;
+    el.btnUpdate.classList.remove('downloading');
+    el.btnUpdate.title = '检查更新';
   };
-  updateFlow.then(clear, clear);
+  updateFlow.then(done, done);
   return updateFlow;
 }
 
@@ -2577,15 +2582,17 @@ el.btnUpdate.addEventListener('click', () => {
   openUpdateModal();
   resetUpdateProgress();
   el.btnUpdateApply.textContent = '立即更新';
+  // 先接上后台真实进度（下载在后台跑着时，弹窗一打开就能看到百分比）
+  syncUpdateProgress();
   // 主动点按钮就是想马上知道有没有新版本，必须绕过后台的 10 分钟缓存重新查一次；
   // 缓存只服务于程序启动时的静默检查（省 GitHub 匿名调用额度）
   checkUpdate({ force: true });
 });
-// 下载/替换过程中不让关窗：否则后台还在下，界面上又显示「有新版本」，再点就没反应了
+// 下载中也可以关窗：更新转到后台继续，完成后自动替换重启；
+// 再点顶栏更新按钮时 syncUpdateProgress() 会把实时进度接回来
 function closeUpdateModalSafely() {
   if (updateBusy) {
-    toast('正在更新中，完成后会自动重启，请不要关闭这个窗口', true);
-    return;
+    toast('更新在后台继续下载，完成后会自动重启；再点更新按钮可查看进度');
   }
   closeUpdateModal();
 }

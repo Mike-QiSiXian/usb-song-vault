@@ -23,6 +23,7 @@ const MODULES = [
   'lib/ccmixter.js',
   'lib/library.js',
   'lib/lyrics.js',
+  'lib/desktop-lyrics.js',
   'lib/playlist.js',
   'lib/playlist-store.js',
   'lib/drives.js',

@@ -15,6 +15,7 @@ const library = require('./lib/library');
 const playlist = require('./lib/playlist');
 const playlistStore = require('./lib/playlist-store');
 const lyrics = require('./lib/lyrics');
+const desktopLyrics = require('./lib/desktop-lyrics');
 const drives = require('./lib/drives');
 const sync = require('./lib/sync');
 const update = require('./lib/update');
@@ -789,6 +790,28 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, await handleLyrics(url.searchParams));
     }
 
+    // 桌面歌词：状态（悬浮窗自己每 300ms 拉一次，前端打开弹窗时也用它）
+    if (pathname === '/api/desktop-lyrics' && req.method === 'GET') {
+      return sendJson(res, 200, desktopLyrics.snapshot());
+    }
+
+    // 桌面歌词：改配置（开关 / 行数 / 字号 / 配色 / 锁定 / 拖动后的坐标）
+    if (pathname === '/api/desktop-lyrics/config' && req.method === 'POST') {
+      const body = await readBody(req);
+      try {
+        return sendJson(res, 200, desktopLyrics.updateConfig(body, runtimePort));
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message || '启动桌面歌词失败' });
+      }
+    }
+
+    // 桌面歌词：前端把「当前行 / 下一句」推过来
+    if (pathname === '/api/desktop-lyrics/lines' && req.method === 'POST') {
+      const body = await readBody(req);
+      desktopLyrics.updateLines(body);
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (pathname === '/api/search' && req.method === 'GET') {
       return sendJson(res, 200, await handleSearch(url.searchParams));
     }
@@ -1337,6 +1360,9 @@ function waitProcessExit(pid, timeoutMs) {
     setTimeout(() => process.exit(0), 200);
     return;
   }
+
+  // 上次异常退出可能留下桌面歌词窗口：清掉，并且默认不自动打开
+  desktopLyrics.initOnBoot();
 
   let chosen;
   try {

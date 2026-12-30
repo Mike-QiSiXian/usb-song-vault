@@ -31,6 +31,13 @@ const state = {
   lyricsCache: new Map(),
   // 检查更新是否正在进行（连点时只发一次请求）
   updateChecking: false,
+  // 桌面歌词：配置、是否已开启、当前推过去的这两行
+  dlConfig: null,
+  dlEnabled: false,
+  dlSupported: true,
+  dlError: '',
+  dlCurrent: '',
+  dlNext: '',
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -147,6 +154,21 @@ const el = {
   playerNotice: $('#playerNotice'),
   playerNoticeText: $('#playerNoticeText'),
   playerNoticeClose: $('#playerNoticeClose'),
+  btnDeskLyrics: $('#btnDeskLyrics'),
+  dlMask: $('#dlMask'),
+  btnDlClose: $('#btnDlClose'),
+  btnDlClose2: $('#btnDlClose2'),
+  dlEnabled: $('#dlEnabled'),
+  dlLocked: $('#dlLocked'),
+  dlLines: $('#dlLines'),
+  dlFontSize: $('#dlFontSize'),
+  dlFontSizeVal: $('#dlFontSizeVal'),
+  dlColor: $('#dlColor'),
+  dlSubColor: $('#dlSubColor'),
+  dlOutline: $('#dlOutline'),
+  dlPreviewMain: $('#dlPreviewMain'),
+  dlPreviewSub: $('#dlPreviewSub'),
+  dlHint: $('#dlHint'),
 };
 
 /* ------------------------------ 工具函数 ------------------------------ */
@@ -1259,6 +1281,8 @@ function applyLyrics(data) {
   if (!lines.length) {
     el.lyricsBody.innerHTML =
       '<div class="lyrics-empty">暂无歌词：可把同名 .lrc 文件放进 library 目录，或换一首有歌词的歌。</div>';
+    // 这首没有歌词：把桌面歌词清空，别停在上首的最后一句
+    pushDesktopLyricsLines();
     return;
   }
   el.lyricsBody.innerHTML = lines
@@ -1280,6 +1304,8 @@ function syncLyrics(seconds, force) {
   }
   if (index === state.lyricIndex && !force) return;
   state.lyricIndex = index;
+  // 桌面歌词窗跟着歌词行一起更新
+  pushDesktopLyricsLines();
   const nodes = el.lyricsBody.children;
   for (let i = 0; i < nodes.length; i += 1) nodes[i].classList.toggle('active', i === index);
   if (index >= 0 && nodes[index]) {
@@ -1305,6 +1331,191 @@ function bindLyrics() {
     syncLyrics(audio.currentTime, true);
   });
 }
+
+/* ------------------------------ 桌面歌词 ------------------------------ */
+
+// 真正浮在桌面上的歌词窗由后台用 PowerShell + WPF 拉起（浏览器窗口做不到置顶 + 透明），
+// 这里只负责：把「当前行 / 下一句」推过去，以及编辑它的样式配置
+const DL_DEFAULTS = {
+  enabled: false,
+  lines: 2,
+  fontSize: 30,
+  color: '#35e0b0',
+  subColor: '#ffffff',
+  outline: '#000000',
+  locked: false,
+};
+
+function dlConfig() {
+  return Object.assign({}, DL_DEFAULTS, state.dlConfig || {});
+}
+
+function applyDlState(data) {
+  if (!data) return;
+  state.dlConfig = Object.assign({}, DL_DEFAULTS, data.config || {});
+  state.dlSupported = data.supported !== false;
+  // 开关以「配置开启 + 窗口真的在跑」为准：窗口被意外关掉时界面不会一直显示已开启
+  state.dlEnabled = !!(state.dlConfig.enabled && data.running);
+  state.dlError = data.error || '';
+}
+
+function renderDlForm() {
+  const cfg = dlConfig();
+  el.dlEnabled.checked = !!cfg.enabled;
+  el.dlLocked.checked = !!cfg.locked;
+  el.dlFontSize.value = String(cfg.fontSize);
+  el.dlFontSizeVal.textContent = String(cfg.fontSize);
+  el.dlColor.value = cfg.color;
+  el.dlSubColor.value = cfg.subColor;
+  el.dlOutline.value = cfg.outline;
+  el.dlLines.querySelectorAll('button[data-lines]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.lines) === (Number(cfg.lines) === 1 ? 1 : 2));
+  });
+  updateDlPreview();
+  el.dlHint.textContent = state.dlError
+    ? state.dlError
+    : state.dlSupported
+      ? state.dlEnabled
+        ? '桌面歌词已开启：拖住桌面上的歌词可以移动，双击切换锁定。'
+        : '关闭时不会启动任何额外进程。'
+      : '桌面歌词目前只支持 Windows。';
+}
+
+function updateDlPreview() {
+  const cfg = dlConfig();
+  // 预览按弹窗宽度缩小一档，和在桌面上的观感接近
+  el.dlPreviewMain.style.color = cfg.color;
+  el.dlPreviewMain.style.fontSize = Math.round(cfg.fontSize * 0.62) + 'px';
+  el.dlPreviewMain.style.textShadow = '0 0 7px ' + cfg.outline + ', 0 0 2px ' + cfg.outline;
+  el.dlPreviewSub.style.fontSize = Math.round(cfg.fontSize * 0.45) + 'px';
+  el.dlPreviewSub.style.color = cfg.subColor;
+  el.dlPreviewSub.style.textShadow = '0 0 5px ' + cfg.outline;
+  el.dlPreviewSub.classList.toggle('hidden', Number(cfg.lines) === 1);
+}
+
+// 改配置统一走这里：连续拖动滑块/取色时合并成一次请求
+let dlPostTimer = null;
+let dlPending = {};
+async function postDlConfig(patch, immediate) {
+  dlPending = Object.assign(dlPending, patch);
+  clearTimeout(dlPostTimer);
+  const send = async () => {
+    const body = dlPending;
+    dlPending = {};
+    try {
+      const data = await api('/api/desktop-lyrics/config', { method: 'POST', body: JSON.stringify(body) });
+      applyDlState(data);
+      renderDlForm();
+      return data;
+    } catch (err) {
+      toast(err.message, true);
+      return null;
+    }
+  };
+  if (immediate) return send();
+  dlPostTimer = setTimeout(send, 200);
+  return null;
+}
+
+async function loadDeskLyrics() {
+  try {
+    const data = await api('/api/desktop-lyrics');
+    applyDlState(data);
+    renderDlForm();
+  } catch (err) {
+    el.dlHint.textContent = '读取桌面歌词设置失败：' + err.message;
+  }
+}
+
+function openDlModal() {
+  el.dlMask.classList.remove('hidden');
+  renderDlForm();
+  loadDeskLyrics();
+}
+
+function closeDlModal() {
+  el.dlMask.classList.add('hidden');
+}
+
+// 把当前行与下一句推给桌面歌词窗（只有换行时才发，跟着播放进度走也不会太频繁）
+function pushDesktopLyricsLines() {
+  if (!state.dlEnabled) return;
+  const list = state.lyricsLines || [];
+  const index = state.lyricIndex;
+  const current = index >= 0 && list[index] ? list[index].text : '';
+  const next = index + 1 < list.length && list[index + 1] ? list[index + 1].text : '';
+  if (current === state.dlCurrent && next === state.dlNext) return;
+  state.dlCurrent = current;
+  state.dlNext = next;
+  api('/api/desktop-lyrics/lines', { method: 'POST', body: JSON.stringify({ current, next }) }).catch(() => {});
+}
+
+async function setDlEnabled(on) {
+  if (on && state.dlSupported === false) {
+    toast('桌面歌词目前只支持 Windows', true);
+    renderDlForm();
+    return;
+  }
+  el.dlEnabled.disabled = true;
+  try {
+    const data = await api('/api/desktop-lyrics/config', { method: 'POST', body: JSON.stringify({ enabled: on }) });
+    applyDlState(data);
+    renderDlForm();
+    if (on) {
+      if (!state.dlEnabled) {
+        toast(state.dlError || '桌面歌词启动失败', true);
+        return;
+      }
+      toast('桌面歌词已开启，拖住歌词可以移动位置');
+      if (state.current) loadLyrics(state.current);
+      pushDesktopLyricsLines();
+    } else {
+      toast('桌面歌词已关闭');
+    }
+  } catch (err) {
+    toast(err.message, true);
+    await loadDeskLyrics();
+  } finally {
+    el.dlEnabled.disabled = false;
+  }
+}
+
+function bindDeskLyrics() {
+  el.btnDeskLyrics.addEventListener('click', () => {
+    if (!el.dlMask.classList.contains('hidden')) closeDlModal();
+    else openDlModal();
+  });
+  el.btnDlClose.addEventListener('click', closeDlModal);
+  el.btnDlClose2.addEventListener('click', closeDlModal);
+  el.dlMask.addEventListener('click', (event) => {
+    if (event.target === el.dlMask) closeDlModal();
+  });
+  el.dlEnabled.addEventListener('change', () => setDlEnabled(el.dlEnabled.checked));
+  el.dlLocked.addEventListener('change', () => postDlConfig({ locked: el.dlLocked.checked }, true));
+  el.dlLines.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-lines]');
+    if (!btn) return;
+    postDlConfig({ lines: Number(btn.dataset.lines) }, true);
+  });
+  el.dlFontSize.addEventListener('input', () => {
+    el.dlFontSizeVal.textContent = el.dlFontSize.value;
+    state.dlConfig = Object.assign(dlConfig(), { fontSize: Number(el.dlFontSize.value) });
+    updateDlPreview();
+    postDlConfig({ fontSize: Number(el.dlFontSize.value) });
+  });
+  ['dlColor', 'dlSubColor', 'dlOutline'].forEach((key) => {
+    el[key].addEventListener('input', () => {
+      state.dlConfig = Object.assign(dlConfig(), {
+        color: el.dlColor.value,
+        subColor: el.dlSubColor.value,
+        outline: el.dlOutline.value,
+      });
+      updateDlPreview();
+      postDlConfig({ color: el.dlColor.value, subColor: el.dlSubColor.value, outline: el.dlOutline.value });
+    });
+  });
+}
+
 
 /* ------------------------------ 播放器 ------------------------------ */
 
@@ -1490,7 +1701,8 @@ async function playQueueAt(index, options) {
   state.current = item;
   setNowPlaying(item);
   // 歌词面板开着就顺手取这首的歌词，收起时清掉旧歌词避免串行显示
-  if (state.lyricsOpen) loadLyrics(item);
+  // 歌词面板 / 桌面歌词任一开启，都要加载歌词
+  if (state.lyricsOpen || state.dlEnabled) loadLyrics(item);
   else {
     state.lyricsLines = [];
     state.lyricIndex = -1;
@@ -2475,6 +2687,8 @@ try {
 applyPlayMode(savedPlayMode, true);
 applyTheme(document.documentElement.dataset.theme || 'dark', true);
 bindLyrics();
+bindDeskLyrics();
+loadDeskLyrics();
 let savedLayout = 'bar';
 try {
   savedLayout = localStorage.getItem('playerLayout') || 'bar';

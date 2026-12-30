@@ -173,6 +173,12 @@
         <button class="icon-btn small lyrics-btn" id="btnLyrics" title="歌词">
           <span class="lyrics-btn-text">词</span>
         </button>
+        <button class="icon-btn small" id="btnDeskLyrics" title="桌面歌词（悬浮在桌面上）">
+          <svg viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <path d="M8 20h8M9 8.5h6M9 11.5h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+          </svg>
+        </button>
         <button class="icon-btn small queue-btn" id="btnQueue" title="播放队列">
           <svg viewBox="0 0 24 24"><path d="M4 6h11v2H4zM4 11h11v2H4zM4 16h7v2H4zM19 5v10.1a2.5 2.5 0 1 1-2-2.45V7z"/></svg>
           <span class="queue-badge" id="queueCount">0</span>
@@ -262,6 +268,50 @@
       <div class="modal-actions hidden" id="playlistActions">
         <button class="ghost-btn" id="btnPlaylistSync">与远端同步</button>
         <button class="primary-btn" id="btnPlaylistStart" disabled>下载未入库</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 桌面歌词 -->
+  <div class="modal-mask hidden" id="dlMask">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>桌面歌词</h2>
+        <button class="icon-btn small" id="btnDlClose" title="关闭">✕</button>
+      </div>
+      <div class="modal-hint">
+        开启后会在桌面上悬浮一个置顶歌词窗：拖住文字即可移动位置，双击可切换锁定（锁定后鼠标穿透，点得到下面的窗口）。
+      </div>
+      <div class="dl-switches">
+        <label class="dl-check"><input type="checkbox" id="dlEnabled" /> 启用桌面歌词</label>
+        <label class="dl-check"><input type="checkbox" id="dlLocked" /> 锁定（鼠标穿透）</label>
+      </div>
+      <div class="field">
+        <label>显示行数</label>
+        <div class="seg" id="dlLines">
+          <button type="button" data-lines="1">单行</button>
+          <button type="button" data-lines="2">双行（当前行 + 下一句）</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="dlFontSize">字号 <span class="dl-val" id="dlFontSizeVal">30</span> px</label>
+        <input type="range" id="dlFontSize" min="16" max="72" step="1" value="30" />
+      </div>
+      <div class="field">
+        <label>配色</label>
+        <div class="dl-colors">
+          <label>当前行 <input type="color" id="dlColor" value="#35e0b0" /></label>
+          <label>下一行 <input type="color" id="dlSubColor" value="#ffffff" /></label>
+          <label>描边阴影 <input type="color" id="dlOutline" value="#000000" /></label>
+        </div>
+      </div>
+      <div class="dl-preview" id="dlPreview">
+        <div class="dl-preview-main" id="dlPreviewMain">这一句是当前正在唱的那一行</div>
+        <div class="dl-preview-sub" id="dlPreviewSub">下一句会显示在这里</div>
+      </div>
+      <div class="modal-hint" id="dlHint"></div>
+      <div class="modal-actions">
+        <button class="ghost-btn" id="btnDlClose2">关闭</button>
       </div>
     </div>
   </div>

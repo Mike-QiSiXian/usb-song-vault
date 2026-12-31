@@ -1511,7 +1511,7 @@ function renderDlForm() {
     ? state.dlError
     : state.dlSupported
       ? state.dlEnabled
-        ? '桌面歌词已开启：拖住桌面上的歌词可以移动，双击切换锁定。'
+        ? '桌面歌词已开启：鼠标移到歌词上会出现控制按钮，拖住可以移动，双击切换锁定。'
         : '关闭时不会启动任何额外进程。'
       : '桌面歌词目前只支持 Windows。';
 }
@@ -1619,7 +1619,7 @@ async function setDlEnabled(on) {
         toast(state.dlError || '桌面歌词启动失败', true);
         return;
       }
-      toast('桌面歌词已开启，拖住歌词可以移动位置');
+      toast('桌面歌词已开启，鼠标移到歌词上会出现控制按钮');
       if (state.current) loadLyrics(state.current);
       pushDesktopLyricsLines();
     } else {

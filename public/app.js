@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const state = {
   view: 'search',
@@ -161,7 +161,6 @@ const el = {
   dlLocked: $('#dlLocked'),
   dlLines: $('#dlLines'),
   dlOrientation: $('#dlOrientation'),
-  dlAlign: $('#dlAlign'),
   dlFontSize: $('#dlFontSize'),
   dlFontSizeVal: $('#dlFontSizeVal'),
   dlColor: $('#dlColor'),
@@ -1442,7 +1441,6 @@ const DL_DEFAULTS = {
   subColor: '#ffffff',
   outline: '#000000',
   locked: false,
-  align: 'center',
   orientation: 'horizontal',
 };
 
@@ -1503,9 +1501,6 @@ function renderDlForm() {
   el.dlOrientation.querySelectorAll('button[data-orientation]').forEach((btn) => {
     btn.classList.toggle('active', (btn.dataset.orientation || 'horizontal') === (cfg.orientation || 'horizontal'));
   });
-  el.dlAlign.querySelectorAll('button[data-align]').forEach((btn) => {
-    btn.classList.toggle('active', (btn.dataset.align || 'center') === (cfg.align || 'center'));
-  });
   updateDlPreview();
   el.dlHint.textContent = state.dlError
     ? state.dlError
@@ -1526,13 +1521,6 @@ function updateDlPreview() {
   el.dlPreviewSub.style.color = cfg.subColor;
   el.dlPreviewSub.style.textShadow = '0 0 5px ' + cfg.outline;
   el.dlPreviewSub.classList.toggle('hidden', Number(cfg.lines) === 1);
-  // 对齐与排列也在预览里体现一下
-  const align = cfg.align === 'left' ? 'left' : cfg.align === 'right' ? 'right' : 'center';
-  if (el.dlPreview) {
-    el.dlPreview.style.textAlign = align;
-    el.dlPreview.style.alignItems =
-      align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center';
-  }
 }
 
 // 改配置统一走这里：连续拖动滑块/取色时合并成一次请求
@@ -1681,11 +1669,6 @@ function bindDeskLyrics() {
     const btn = event.target.closest('button[data-orientation]');
     if (!btn) return;
     postDlConfig({ orientation: btn.dataset.orientation }, true);
-  });
-  el.dlAlign.addEventListener('click', (event) => {
-    const btn = event.target.closest('button[data-align]');
-    if (!btn) return;
-    postDlConfig({ align: btn.dataset.align }, true);
   });
   el.dlFontSize.addEventListener('input', () => {
     el.dlFontSizeVal.textContent = el.dlFontSize.value;
@@ -3024,3 +3007,4 @@ setTimeout(() => checkUpdate({ silent: true }), 1500);
     })
     .catch(() => {});
 })();
+

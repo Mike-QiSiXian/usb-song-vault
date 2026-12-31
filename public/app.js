@@ -1562,17 +1562,19 @@ function closeDlModal() {
   el.dlMask.classList.add('hidden');
 }
 
-// 把当前行与下一句推给桌面歌词窗（只有换行时才发，跟着播放进度走也不会太频繁）
+// 把当前行与下一句推给桌面歌词窗（换行或播放状态变化时才发，跟着播放进度走也不会太频繁）
 function pushDesktopLyricsLines() {
   if (!state.dlEnabled) return;
   const list = state.lyricsLines || [];
   const index = state.lyricIndex;
   const current = index >= 0 && list[index] ? list[index].text : '';
   const next = index + 1 < list.length && list[index + 1] ? list[index + 1].text : '';
-  if (current === state.dlCurrent && next === state.dlNext) return;
+  const playing = !!state.playing;
+  if (current === state.dlCurrent && next === state.dlNext && playing === state.dlPlaying) return;
   state.dlCurrent = current;
   state.dlNext = next;
-  api('/api/desktop-lyrics/lines', { method: 'POST', body: JSON.stringify({ current, next }) }).catch(() => {});
+  state.dlPlaying = playing;
+  api('/api/desktop-lyrics/lines', { method: 'POST', body: JSON.stringify({ current, next, playing }) }).catch(() => {});
 }
 
 // 顶栏/播放器上的按钮：一下开、一下关，不弹设置窗
@@ -1633,9 +1635,16 @@ function bindDeskLyrics() {
       } catch (err) {
         return;
       }
-      if (data && data.action === 'settings') {
+      if (!data || !data.action) return;
+      if (data.action === 'settings') {
         openDlModal();
         window.focus();
+      } else if (data.action === 'prev') {
+        goPrev();
+      } else if (data.action === 'next') {
+        goNext(false);
+      } else if (data.action === 'toggle') {
+        togglePlayPause();
       }
     };
   }
@@ -2675,7 +2684,9 @@ document.querySelectorAll('.tab').forEach((tab) => {
   });
 });
 
-el.btnPlay.addEventListener('click', () => {
+el.btnPlay.addEventListener('click', togglePlayPause);
+
+function togglePlayPause() {
   if (!audio.src) {
     if (state.library.length) playFromLibrary(state.library[0].id);
     return;
@@ -2685,7 +2696,7 @@ el.btnPlay.addEventListener('click', () => {
   } else {
     audio.pause();
   }
-});
+}
 
 el.btnPrev.addEventListener('click', () => goPrev());
 el.btnNext.addEventListener('click', () => goNext(false));
@@ -2768,6 +2779,7 @@ audio.addEventListener('play', () => {
   renderSearch();
   renderLibrary();
   updatePlaylistPlayButtons();
+  pushDesktopLyricsLines();
 });
 audio.addEventListener('pause', () => {
   state.playing = false;
@@ -2776,6 +2788,7 @@ audio.addEventListener('pause', () => {
   renderSearch();
   renderLibrary();
   updatePlaylistPlayButtons();
+  pushDesktopLyricsLines();
 });
 audio.addEventListener('ended', () => {
   if (state.playMode === 'single') {

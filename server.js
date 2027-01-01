@@ -90,10 +90,39 @@ const uidIndex = new Map();
 // 客户端窗口登记表：cid -> 最后活跃时间
 const clientSessions = new Map();
 let clientExitAt = 0;
+// 程序窗口全关时先把桌面歌词收起来（留一点余量，刷新页面时不至于闪一下）；
+// 宽限期内重新打开窗口会自动恢复，真的退出了就由退出时的清理把歌词窗进程一起结束
+const LYRICS_PAUSE_DELAY_MS = 1500;
+let lyricsPauseTimer = 0;
+let lyricsPausedForExit = false;
+
+function scheduleLyricsPause() {
+  if (lyricsPauseTimer) return;
+  lyricsPauseTimer = setTimeout(() => {
+    lyricsPauseTimer = 0;
+    if (clientSessions.size > 0) return;
+    if (!desktopLyrics.snapshot().config.enabled) return;
+    lyricsPausedForExit = true;
+    desktopLyrics.updateConfig({ enabled: false }, runtimePort);
+  }, LYRICS_PAUSE_DELAY_MS);
+  if (lyricsPauseTimer.unref) lyricsPauseTimer.unref();
+}
+
+function cancelLyricsPause() {
+  if (lyricsPauseTimer) {
+    clearTimeout(lyricsPauseTimer);
+    lyricsPauseTimer = 0;
+  }
+  if (!lyricsPausedForExit) return;
+  lyricsPausedForExit = false;
+  desktopLyrics.updateConfig({ enabled: true }, runtimePort);
+  console.log('客户端窗口已重新连接，桌面歌词已恢复显示');
+}
 
 function registerClient(cid) {
   if (!CLIENT_MODE || !cid) return;
   clientSessions.set(cid, Date.now());
+  cancelLyricsPause();
   if (clientExitAt) {
     clientExitAt = 0;
     console.log('客户端窗口已重新连接，继续运行');
@@ -105,6 +134,8 @@ function unregisterClient(cid) {
   clientSessions.delete(cid);
   if (clientSessions.size === 0 && !clientExitAt) {
     clientExitAt = Date.now() + CLIENT_EXIT_GRACE_MS;
+    // 程序窗口都关了，桌面上不该只剩歌词：稍等一下就把歌词收起来
+    scheduleLyricsPause();
     console.log(
       '客户端窗口已关闭，' + Math.round(CLIENT_EXIT_GRACE_MS / 1000) + ' 秒后自动结束后台服务（重新打开窗口可取消）'
     );

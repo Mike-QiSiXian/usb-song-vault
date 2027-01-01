@@ -2928,15 +2928,68 @@ el.btnVol.addEventListener('click', () => {
   applyVolumeVisual();
 });
 
+// 键盘快捷键：空格播放 / 暂停，← / → 快退 / 快进 2 秒，↑ / ↓ 加减音量 5%，
+// Alt + ← / → 仍是上一首 / 下一首（带修饰键的组合先处理，免得和快进快退打架）
+const SEEK_STEP_SECONDS = 2;
+const VOLUME_STEP = 0.05;
+
+// 快退 / 快进：直接挪播放位置，并立刻更新进度条与歌词（timeupdate 要等到下一帧才来）
+function seekBySeconds(seconds) {
+  if (!audio.src || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  const next = Math.min(audio.duration, Math.max(0, audio.currentTime + seconds));
+  if (next === audio.currentTime) return;
+  audio.currentTime = next;
+  el.progressFill.style.width = Math.min(100, (next / audio.duration) * 100) + '%';
+  el.timeCur.textContent = fmtClock(next);
+  syncLyrics(next, true);
+}
+
+// 音量：5% 一档；静音状态下按方向键会在上次的音量基础上出声，并弹出百分比提示
+function nudgeVolume(delta) {
+  const base = audio.muted ? lastVolume : audio.volume;
+  const next = Math.min(1, Math.max(0, Math.round((base + delta) * 100) / 100));
+  audio.volume = next;
+  audio.muted = next === 0;
+  if (next > 0) lastVolume = next;
+  applyVolumeVisual();
+  showVolumeTip();
+}
+
 document.addEventListener('keydown', (event) => {
   const tag = (event.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
   if (event.code === 'Space') {
     event.preventDefault();
     el.btnPlay.click();
+    return;
   }
-  if (event.code === 'ArrowRight' && event.altKey) goNext(false);
-  if (event.code === 'ArrowLeft' && event.altKey) goPrev();
+  if (event.altKey) {
+    if (event.code === 'ArrowRight') {
+      event.preventDefault();
+      goNext(false);
+    }
+    if (event.code === 'ArrowLeft') {
+      event.preventDefault();
+      goPrev();
+    }
+    return;
+  }
+  if (event.code === 'ArrowRight') {
+    event.preventDefault();
+    seekBySeconds(SEEK_STEP_SECONDS);
+  }
+  if (event.code === 'ArrowLeft') {
+    event.preventDefault();
+    seekBySeconds(-SEEK_STEP_SECONDS);
+  }
+  if (event.code === 'ArrowUp') {
+    event.preventDefault();
+    nudgeVolume(VOLUME_STEP);
+  }
+  if (event.code === 'ArrowDown') {
+    event.preventDefault();
+    nudgeVolume(-VOLUME_STEP);
+  }
 });
 
 // 检索结果里的「已下载」状态需要跟随曲库刷新

@@ -1435,6 +1435,15 @@ function waitProcessExit(pid, timeoutMs) {
   console.log('  U盘歌库 已启动');
   console.log('  访问地址:  http://' + HOST + ':' + runtimePort);
   console.log('  下载目录:  ' + library.LIB_DIR);
+  // 桌面歌词窗口先偷偷起好（完全透明），这样点开关时是瞬间出现的；
+  // PowerShell + WPF 冷启动要 2~3 秒，放在这里预热就不占用户等待时间
+  setTimeout(() => {
+    try {
+      desktopLyrics.preload(runtimePort);
+    } catch (err) {
+      /* 预热失败不影响正常开关 */
+    }
+  }, 3000);
   if (IS_SEA) {
     console.log('  运行模式:  绿色版 exe（前端资源内嵌）');
     ['index.html', 'app.js', 'style.css'].forEach((name) => {

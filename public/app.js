@@ -1528,6 +1528,17 @@ let dlPostTimer = null;
 let dlPending = {};
 async function postDlConfig(patch, immediate) {
   dlPending = Object.assign(dlPending, patch);
+  // 带上页面窗口所在那块屏幕的工作区：多屏时歌词就出现在这块屏幕上（并按它算默认位置）
+  try {
+    if (window.screen && typeof screen.availWidth === 'number' && screen.availWidth > 200) {
+      dlPending.screenLeft = Number(screen.availLeft) || 0;
+      dlPending.screenTop = Number(screen.availTop) || 0;
+      dlPending.screenW = screen.availWidth;
+      dlPending.screenH = screen.availHeight;
+    }
+  } catch (err) {
+    /* 拿不到就不传，服务端按主屏处理 */
+  }
   clearTimeout(dlPostTimer);
   const send = async () => {
     const body = dlPending;
